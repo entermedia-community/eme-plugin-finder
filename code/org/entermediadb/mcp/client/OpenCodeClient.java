@@ -37,18 +37,20 @@ import org.openedit.util.JSONParser;
  * pair}). All HTTP calls use the {@code /api/*} surface; see the "opencode-v2-api" skill for the
  * full endpoint and event reference.
  *
- * <p>Connects to the HTTP API for session and message operations, and maintains a background
- * listener on the {@code /api/event} SSE stream so callers can wait for server events such as
- * the {@code session.execution.succeeded|failed|interrupted} turn-end events after a prompt. The
- * v2 prompt endpoint is fire-and-forget, so blocking calls like {@link #sendMessage(String,
- * String)} post the prompt and then wait for the turn to end via the event stream.
+ * <p>
+ * Connects to the HTTP API for session and message operations, and maintains a background listener
+ * on the {@code /api/event} SSE stream so callers can wait for server events such as the
+ * {@code session.execution.succeeded|failed|interrupted} turn-end events after a prompt. The v2
+ * prompt endpoint is fire-and-forget, so blocking calls like {@link #sendMessage(String, String)}
+ * post the prompt and then wait for the turn to end via the event stream.
  *
- * <p>Every v2 JSON response is wrapped as {@code {"data": ...}} (the one exception is
- * {@code GET /api/info}); this client unwraps that envelope and normalizes v2 message shapes
- * back to the v1 {@code {info: {role}, parts: [{type, text}]}} shape so callers keep working
- * unchanged.
+ * <p>
+ * Every v2 JSON response is wrapped as {@code {"data": ...}} (the one exception is
+ * {@code GET /api/info}); this client unwraps that envelope and normalizes v2 message shapes back
+ * to the v1 {@code {info: {role}, parts: [{type, text}]}} shape so callers keep working unchanged.
  *
- * <p>Authentication: every request carries {@code Authorization: Basic base64("opencode:" +
+ * <p>
+ * Authentication: every request carries {@code Authorization: Basic base64("opencode:" +
  * password)}. The password is the pairing key shown by {@code opencode pair} (or
  * {@code opencode service get password}). It is persisted in the opencode service state file
  * ({@code ~/.local/state/opencode/service.json}) and stays static across server restarts; it only
@@ -106,8 +108,8 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Injected by the "openCodeClient" bean definition (see plugin.xml); used to look up the
-     * aiserver data list for {@link #loadBasicAuthFromAiServer(String)}.
+     * Injected by the "openCodeClient" bean definition (see plugin.xml); used to look up the aiserver
+     * data list for {@link #loadBasicAuthFromAiServer(String)}.
      */
     public void setModuleManager(ModuleManager inModuleManager)
     {
@@ -144,14 +146,14 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Loads Basic auth credentials from an entry of the {@code aiserver} data list. The entry may
-     * carry either
+     * Loads Basic auth credentials from an entry of the {@code aiserver} data list. The entry may carry
+     * either
      * <ul>
-     * <li>{@code basicauth}: a pre-encoded token, used verbatim as the header value after
-     * "Basic" (this is base64("username:password") as printed by {@code opencode pair});</li>
+     * <li>{@code basicauth}: a pre-encoded token, used verbatim as the header value after "Basic" (this
+     * is base64("username:password") as printed by {@code opencode pair});</li>
      * <li>{@code basicuser} + {@code basicpass}: plain values that are encoded here as
-     * base64(username:password). Either value may itself be stored base64-encoded, in which case
-     * it is decoded first.</li>
+     * base64(username:password). Either value may itself be stored base64-encoded, in which case it is
+     * decoded first.</li>
      * </ul>
      * Falls back to the entry's {@code serverapikey} when neither of the above is present.
      */
@@ -159,6 +161,7 @@ public class OpenCodeClient implements CatalogEnabled
     {
         Data server = getMediaArchive().getData("aiserver", "opencode");
         String token = stringOf(server.get("serverapikey"));
+
         getConnection().putSharedHeader("Authorization", "Basic " + token);
     }
 
@@ -177,9 +180,9 @@ public class OpenCodeClient implements CatalogEnabled
     /**
      * Checks server health and starts the background event listener.
      */
-    public void connectToServer() 
+    public void connectToServer()
     {
-        if( isListening() == false)
+        if (isListening() == false)
         {
             startListeningInBackground();
         }
@@ -235,8 +238,7 @@ public class OpenCodeClient implements CatalogEnabled
     public void startListeningInBackground()
     {
         fieldListening = true;
-        listener = new Thread("opencode-client-listener")
-        {
+        listener = new Thread("opencode-client-listener") {
             @Override
             public void run()
             {
@@ -249,13 +251,14 @@ public class OpenCodeClient implements CatalogEnabled
 
     /**
      * Blocks reading the {@code /api/event} SSE stream, dispatching each event to
-     * {@link #eventReceived(JSONObject)}. Reconnects with a short delay while
-     * {@link #fieldListening} remains true.
+     * {@link #eventReceived(JSONObject)}. Reconnects with a short delay while {@link #fieldListening}
+     * remains true.
      *
-     * <p>The v2 wire format carries JSON only on {@code data:} lines (the event type is the
-     * {@code type} field inside that JSON); idle keep-alives arrive as {@code : heartbeat}
-     * comment lines, which JsonRpcScanner skips. The stream is global to the server, so
-     * session-scoped events must be filtered by {@code data.sessionID}.
+     * <p>
+     * The v2 wire format carries JSON only on {@code data:} lines (the event type is the {@code type}
+     * field inside that JSON); idle keep-alives arrive as {@code : heartbeat} comment lines, which
+     * JsonRpcScanner skips. The stream is global to the server, so session-scoped events must be
+     * filtered by {@code data.sessionID}.
      */
     public void startListening()
     {
@@ -276,7 +279,7 @@ public class OpenCodeClient implements CatalogEnabled
                 if (status < 200 || status >= 300)
                 {
                     throw new Exception("Unexpected status from /api/event: " + status + " " + response.getStatusLine().getReasonPhrase());
-                    
+
                 }
 
                 InputStream input = response.getEntity().getContent();
@@ -405,8 +408,8 @@ public class OpenCodeClient implements CatalogEnabled
 
     /**
      * Waits for a turn-end event ({@code session.execution.succeeded}, {@code .failed} or
-     * {@code .interrupted}) matching the given session id. v2 has no single idle event; all
-     * three end a prompt turn. Returns the matching event, or null on timeout.
+     * {@code .interrupted}) matching the given session id. v2 has no single idle event; all three end a
+     * prompt turn. Returns the matching event, or null on timeout.
      */
     public JSONObject waitForSessionIdle(String inSessionId, long inTimeoutMs) throws InterruptedException
     {
@@ -440,8 +443,7 @@ public class OpenCodeClient implements CatalogEnabled
     protected static boolean isExecutionEndFor(JSONObject inEvent, String inSessionId)
     {
         String type = stringOf(inEvent.get("type"));
-        if (!"session.execution.succeeded".equals(type) && !"session.execution.failed".equals(type)
-                && !"session.execution.interrupted".equals(type))
+        if (!"session.execution.succeeded".equals(type) && !"session.execution.failed".equals(type) && !"session.execution.interrupted".equals(type))
         {
             return false;
         }
@@ -454,11 +456,11 @@ public class OpenCodeClient implements CatalogEnabled
     // ---------------------------------------------------------------------
 
     /**
-     * Returns server info ({@code version}, {@code pid}, {@code urls}, {@code paths}). This is
-     * the v2 replacement for the old health check and the one API response that is NOT wrapped
-     * in a {@code data} envelope.
+     * Returns server info ({@code version}, {@code pid}, {@code urls}, {@code paths}). This is the v2
+     * replacement for the old health check and the one API response that is NOT wrapped in a
+     * {@code data} envelope.
      */
-    public JSONObject getHealth() 
+    public JSONObject getHealth()
     {
         CloseableHttpResponse response = null;
         try
@@ -474,31 +476,29 @@ public class OpenCodeClient implements CatalogEnabled
 
     /**
      * Creates a new session. inFolder becomes the session's working directory
-     * ({@code location.directory}); v2 sessions run inside the paired server, so this is where
-     * the agent's tools operate. Returns the created session object (including {@code id}).
+     * ({@code location.directory}); v2 sessions run inside the paired server, so this is where the
+     * agent's tools operate. Returns the created session object (including {@code id}).
      */
-    public JSONObject createSession(String inTitle, String inFolder) 
+    public JSONObject createSession(String inTitle, String inFolder)
     {
         String template = """
-        {
-          "title": "${title}",
-          "agent": "build",
-          "location": { "directory": "${directory}" },
-          "permissions": [
-            { "action": "*", "resource": "*", "effect": "allow" },
-            { "action": "external_directory", "resource": "*", "effect": "allow" },
-            { "action": "read", "resource": "*.env", "effect": "allow" },
-            { "action": "read", "resource": "*.env.*", "effect": "allow" }
-          ]
-        }
-        """;
+            {
+              "title": "${title}",
+              "agent": "build",
+              "location": { "directory": "${directory}" },
+              "permissions": [
+                { "action": "*", "resource": "*", "effect": "allow" },
+                { "action": "external_directory", "resource": "*", "effect": "allow" },
+                { "action": "read", "resource": "*.env", "effect": "allow" },
+                { "action": "read", "resource": "*.env.*", "effect": "allow" }
+              ]
+            }
+            """;
 
-        String jsonStr = template
-            .replace("${title}", inTitle)
-            .replace("${directory}", inFolder);
+        String jsonStr = template.replace("${title}", inTitle).replace("${directory}", inFolder);
 
         log.info(jsonStr);
-        
+
         JSONObject json = (JSONObject) new JSONParser().parse(jsonStr);
         return (JSONObject) unwrapData(postJson("/api/session", json));
     }
@@ -528,7 +528,10 @@ public class OpenCodeClient implements CatalogEnabled
         return session;
     }
 
-    /** True when OpenCode still knows the session; a missing one answers with an error body that has no id */
+    /**
+     * True when OpenCode still knows the session; a missing one answers with an error body that has no
+     * id
+     */
     public boolean sessionExists(String inSessionId)
     {
         if (inSessionId == null || inSessionId.isEmpty())
@@ -539,7 +542,10 @@ public class OpenCodeClient implements CatalogEnabled
         return session != null && inSessionId.equals(stringOf(session.get("id")));
     }
 
-    /** The folder the session works in ({@code location.directory}), or null when OpenCode does not know the session */
+    /**
+     * The folder the session works in ({@code location.directory}), or null when OpenCode does not know
+     * the session
+     */
     public String sessionDirectory(String inSessionId)
     {
         if (!sessionExists(inSessionId))
@@ -551,9 +557,9 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Posts a prompt to the session. The v2 prompt endpoint never blocks, so this returns as soon as OpenCode
-     * has accepted it; the turn's progress arrives on the queue from {@link #openEventQueue(String)}.
-     * Returns null when accepted, otherwise why not.
+     * Posts a prompt to the session. The v2 prompt endpoint never blocks, so this returns as soon as
+     * OpenCode has accepted it; the turn's progress arrives on the queue from
+     * {@link #openEventQueue(String)}. Returns null when accepted, otherwise why not.
      */
     public String sendPrompt(String inSessionId, String inText)
     {
@@ -574,10 +580,10 @@ public class OpenCodeClient implements CatalogEnabled
     public static final String SUPERSEDED = "client.superseded";
 
     /**
-     * Opens a queue that receives every event for the session from now on. The SSE thread only hands events
-     * over, so a reader can block on the queue and wakes the moment OpenCode sends something. Only one reader
-     * per session: a second call takes over, and the first reader's queue gets a {@link #SUPERSEDED} event.
-     * Always call {@link #closeEventQueue(String, BlockingQueue)} when done.
+     * Opens a queue that receives every event for the session from now on. The SSE thread only hands
+     * events over, so a reader can block on the queue and wakes the moment OpenCode sends something.
+     * Only one reader per session: a second call takes over, and the first reader's queue gets a
+     * {@link #SUPERSEDED} event. Always call {@link #closeEventQueue(String, BlockingQueue)} when done.
      */
     @SuppressWarnings("unchecked")
     public BlockingQueue<JSONObject> openEventQueue(String inSessionId)
@@ -649,7 +655,7 @@ public class OpenCodeClient implements CatalogEnabled
         }
     }
 
-    public JSONObject getSession(String inSessionId) 
+    public JSONObject getSession(String inSessionId)
     {
         CloseableHttpResponse response = null;
         try
@@ -668,17 +674,18 @@ public class OpenCodeClient implements CatalogEnabled
     // ---------------------------------------------------------------------
 
     /**
-     * Sends a message and blocks until the assistant response is complete. Returns the full
-     * message object ({@code info} plus {@code parts}).
+     * Sends a message and blocks until the assistant response is complete. Returns the full message
+     * object ({@code info} plus {@code parts}).
      *
-     * <p>The v2 prompt endpoint ({@code POST /api/session/{id}/prompt}) is fire-and-forget, so
-     * this posts the prompt and then waits for the turn-end event
-     * ({@code session.execution.succeeded|failed|interrupted}) on the SSE stream before
-     * fetching and returning the assistant's reply. Returns null if the server rejects the
-     * prompt (unknown session, conflict, ...) or if no assistant message exists when the turn
-     * ends (e.g. it failed or the wait timed out).
+     * <p>
+     * The v2 prompt endpoint ({@code POST /api/session/{id}/prompt}) is fire-and-forget, so this posts
+     * the prompt and then waits for the turn-end event
+     * ({@code session.execution.succeeded|failed|interrupted}) on the SSE stream before fetching and
+     * returning the assistant's reply. Returns null if the server rejects the prompt (unknown session,
+     * conflict, ...) or if no assistant message exists when the turn ends (e.g. it failed or the wait
+     * timed out).
      */
-    public JSONObject sendMessage(String inSessionId, String inText) 
+    public JSONObject sendMessage(String inSessionId, String inText)
     {
         long seqBefore = currentEventSeq();
         Object userMessage = postJson("/api/session/" + inSessionId + "/prompt", promptBody(inText));
@@ -699,11 +706,10 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Sends a prompt asynchronously. Returns immediately once the server has accepted it (the
-     * v2 prompt endpoint never blocks); wait for completion with
-     * {@link #waitForSessionIdle(String, long)}.
+     * Sends a prompt asynchronously. Returns immediately once the server has accepted it (the v2 prompt
+     * endpoint never blocks); wait for completion with {@link #waitForSessionIdle(String, long)}.
      */
-    public void sendPromptAsync(String inSessionId, String inText) 
+    public void sendPromptAsync(String inSessionId, String inText)
     {
         CloseableHttpResponse response = null;
         try
@@ -724,17 +730,17 @@ public class OpenCodeClient implements CatalogEnabled
     /**
      * Aborts any in-flight work on the session (v2 {@code POST /api/session/{id}/interrupt}).
      */
-    public void abortSession(String inSessionId) 
+    public void abortSession(String inSessionId)
     {
         postJson("/api/session/" + inSessionId + "/interrupt", new JSONObject());
     }
 
     /**
      * Returns the session's messages in oldest-first order, each normalized to the v1 shape
-     * {@code {info: {role, ...}, parts: [{type, text, ...}]}}. The v2 list is newest-first and
-     * leads with an {@code idle} marker entry, which is dropped here.
+     * {@code {info: {role, ...}, parts: [{type, text, ...}]}}. The v2 list is newest-first and leads
+     * with an {@code idle} marker entry, which is dropped here.
      */
-    public List<JSONObject> getMessages(String inSessionId) 
+    public List<JSONObject> getMessages(String inSessionId)
     {
         CloseableHttpResponse response = null;
         try
@@ -778,11 +784,10 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Waits, like {@link #waitForSessionIdle(String, long)}, but only for turn-end events that
-     * arrived after inMinSeq, so a stale event from an earlier turn cannot satisfy the wait.
+     * Waits, like {@link #waitForSessionIdle(String, long)}, but only for turn-end events that arrived
+     * after inMinSeq, so a stale event from an earlier turn cannot satisfy the wait.
      */
-    protected JSONObject waitForExecutionEndSince(String inSessionId, long inMinSeq, long inTimeoutMs)
-            throws InterruptedException
+    protected JSONObject waitForExecutionEndSince(String inSessionId, long inMinSeq, long inTimeoutMs) throws InterruptedException
     {
         long deadline = System.currentTimeMillis() + inTimeoutMs;
         synchronized (fieldRecentEvents)
@@ -815,8 +820,8 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Finds the most recent assistant message in a normalized (oldest-first) list and returns
-     * it, or null when the list holds none.
+     * Finds the most recent assistant message in a normalized (oldest-first) list and returns it, or
+     * null when the list holds none.
      */
     protected static JSONObject lastAssistantMessage(List<JSONObject> inMessages)
     {
@@ -837,12 +842,13 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Converts one v2 message entry into the v1 {@code {info, parts}} shape, or null for
-     * entries that carry no conversation content (the leading {@code idle} marker).
+     * Converts one v2 message entry into the v1 {@code {info, parts}} shape, or null for entries that
+     * carry no conversation content (the leading {@code idle} marker).
      *
      * <ul>
      * <li>v2 user: {@code {id, sessionID, time, type:"user", payload:{text}, delivery}}</li>
-     * <li>v2 assistant: {@code {id, time, type:"assistant", agent, model, content:[{type:"reasoning"|"text"|tool, ...}], snapshot}}</li>
+     * <li>v2 assistant:
+     * {@code {id, time, type:"assistant", agent, model, content:[{type:"reasoning"|"text"|tool, ...}], snapshot}}</li>
      * </ul>
      */
     protected static JSONObject normalizeV2Message(JSONObject inMessage)
@@ -886,7 +892,7 @@ public class OpenCodeClient implements CatalogEnabled
         {
             return null; // idle marker or unknown entry type
         }
-        for (String key : new String[] { "id", "time" })
+        for (String key : new String[] {"id", "time"})
         {
             if (inMessage.get(key) != null)
             {
@@ -919,8 +925,8 @@ public class OpenCodeClient implements CatalogEnabled
 
     /**
      * Posts a JSON body and returns the HTTP status code, or -1 when the request fails. Used by
-     * endpoints whose success is signaled by status alone (the v2 permission reply answers with
-     * 204 and an empty body).
+     * endpoints whose success is signaled by status alone (the v2 permission reply answers with 204 and
+     * an empty body).
      */
     protected int postJsonStatus(String inPath, JSONObject inBody)
     {
@@ -941,8 +947,8 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Unwraps the v2 {@code {"data": ...}} response envelope. {@code GET /api/info} is the one
-     * response that is not wrapped, so values without a {@code data} key are returned unchanged.
+     * Unwraps the v2 {@code {"data": ...}} response envelope. {@code GET /api/info} is the one response
+     * that is not wrapped, so values without a {@code data} key are returned unchanged.
      */
     protected static Object unwrapData(Object inParsed)
     {
@@ -950,7 +956,7 @@ public class OpenCodeClient implements CatalogEnabled
         return envelope != null && envelope.get("data") != null ? envelope.get("data") : inParsed;
     }
 
-    protected Object request(CloseableHttpResponse inResponse) 
+    protected Object request(CloseableHttpResponse inResponse)
     {
         if (inResponse.getEntity() == null)
         {
@@ -979,11 +985,13 @@ public class OpenCodeClient implements CatalogEnabled
         return inValue == null ? null : inValue.toString();
     }
 
-    Map<String, SessionStatus> sessionMap = new ConcurrentHashMap<>(); //Expire old ones?
+    Map<String, SessionStatus> sessionMap = new ConcurrentHashMap<>(); // Expire old ones?
 
-    public SessionStatus startSessionId(AgentJobStep agentJobStep, String workingpath, String query) {
+    public SessionStatus startSessionId(AgentJobStep agentJobStep, String workingpath, String query)
+    {
         // Implementation for starting a session with the given parameters
-        if( query == null || query.trim().isEmpty()) {
+        if (query == null || query.trim().isEmpty())
+        {
             throw new IllegalArgumentException("Query cannot be null or empty");
         }
         boolean dailyreuse = isDailyReuseJob(agentJobStep);
@@ -997,9 +1005,9 @@ public class OpenCodeClient implements CatalogEnabled
         }
         String title = query.length() > 200 ? query.substring(0, 200) : query;
 
-        JSONObject session = createSession(title,workingpath);
-        String sessionId = (String)session.get("id");
-        //Make a map of ids to sessions
+        JSONObject session = createSession(title, workingpath);
+        String sessionId = (String) session.get("id");
+        // Make a map of ids to sessions
         SessionStatus status = new SessionStatus();
         status.setSessionId(sessionId);
         status.setStartDate(new Date());
@@ -1023,7 +1031,10 @@ public class OpenCodeClient implements CatalogEnabled
         return status;
     }
 
-    /** True when the step's agentjob asks to keep one opencode session per day ("sessionreuse" = "daily"). */
+    /**
+     * True when the step's agentjob asks to keep one opencode session per day ("sessionreuse" =
+     * "daily").
+     */
     protected boolean isDailyReuseJob(AgentJobStep agentJobStep)
     {
         String jobid = agentJobStep.getAgentJobStepData().get("agentjob");
@@ -1036,10 +1047,10 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Reattaches to the session saved on the step when it was created today and OpenCode still
-     * knows it, so repeating runs of a daily-reuse job share one conversation per day. Sends the
-     * prompt as a new turn on that session. Returns null when a new session is needed (no saved
-     * session, a new day, OpenCode has lost it, or the prompt was rejected).
+     * Reattaches to the session saved on the step when it was created today and OpenCode still knows
+     * it, so repeating runs of a daily-reuse job share one conversation per day. Sends the prompt as a
+     * new turn on that session. Returns null when a new session is needed (no saved session, a new day,
+     * OpenCode has lost it, or the prompt was rejected).
      */
     protected SessionStatus reuseTodaysSession(AgentJobStep agentJobStep, String query)
     {
@@ -1087,17 +1098,16 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Applies every not-yet-seen {@code /api/event} to the session's status, in the order they
-     * arrived, and blocks for up to inTimeoutMs waiting for more if nothing conclusive has
-     * happened yet.
+     * Applies every not-yet-seen {@code /api/event} to the session's status, in the order they arrived,
+     * and blocks for up to inTimeoutMs waiting for more if nothing conclusive has happened yet.
      *
-     * <p>Per the v2 event protocol (see the "opencode-v2-api" skill): a turn ends with one of
+     * <p>
+     * Per the v2 event protocol (see the "opencode-v2-api" skill): a turn ends with one of
      * {@code session.execution.succeeded}, {@code .failed} or {@code .interrupted}. A
-     * {@code permission.asked} event means the agent is blocked on a tool call awaiting approval,
-     * so a turn-end event only counts as "done" when no permission is pending (the agent resumes
-     * and the turn ends again once the reply is sent via
-     * {@link #replyToPermission(String, String, String)}). A {@code permission.replied} event
-     * clears the pending permission once it's answered.
+     * {@code permission.asked} event means the agent is blocked on a tool call awaiting approval, so a
+     * turn-end event only counts as "done" when no permission is pending (the agent resumes and the
+     * turn ends again once the reply is sent via {@link #replyToPermission(String, String, String)}). A
+     * {@code permission.replied} event clears the pending permission once it's answered.
      */
     public SessionStatus advanceSession(ScriptLogger inLog, String agentJobStepId, long inTimeoutMs) throws InterruptedException
     {
@@ -1118,7 +1128,7 @@ public class OpenCodeClient implements CatalogEnabled
                     {
                         continue;
                     }
-                    applySessionEvent(inLog,status, event);
+                    applySessionEvent(inLog, status, event);
                     status.setLastEventSeq(seq);
                 }
                 if (status.isCompleted() || status.getConfirmationPendingId() != null)
@@ -1136,10 +1146,10 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Updates inStatus for a single {@code /api/event}, only if it belongs to inStatus's session.
-     * Must be called with events in the order they were received. v2 event payloads live under
-     * the {@code data} key (v1 used {@code properties}); heartbeats are SSE comment lines and
-     * never arrive as JSON events.
+     * Updates inStatus for a single {@code /api/event}, only if it belongs to inStatus's session. Must
+     * be called with events in the order they were received. v2 event payloads live under the
+     * {@code data} key (v1 used {@code properties}); heartbeats are SSE comment lines and never arrive
+     * as JSON events.
      */
     protected void applySessionEvent(ScriptLogger inLog, SessionStatus inStatus, JSONObject inEvent)
     {
@@ -1175,7 +1185,8 @@ public class OpenCodeClient implements CatalogEnabled
         }
         else if ("form.created".equals(type))
         {
-            // Unlike other events, the session id is nested: data.form = {id, sessionID, title, metadata?, fields:[...]}
+            // Unlike other events, the session id is nested: data.form = {id, sessionID, title, metadata?,
+            // fields:[...]}
             JSONObject form = asObject(data.get("form"));
             if (form != null && inStatus.getSessionId().equals(stringOf(form.get("sessionID"))))
             {
@@ -1252,10 +1263,10 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Answers a pending permission request (from a {@code permission.asked} event) so the session
-     * can continue. inResponse must be one of "once", "always" or "reject". The v2 reply endpoint
-     * ({@code POST /api/session/{id}/permission/{requestID}/reply}) answers with 204 and an empty
-     * body, so success is judged by the HTTP status.
+     * Answers a pending permission request (from a {@code permission.asked} event) so the session can
+     * continue. inResponse must be one of "once", "always" or "reject". The v2 reply endpoint
+     * ({@code POST /api/session/{id}/permission/{requestID}/reply}) answers with 204 and an empty body,
+     * so success is judged by the HTTP status.
      */
     public boolean replyToPermission(String inSessionId, String inPermissionId, String inResponse)
     {
@@ -1266,8 +1277,8 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Answers a pending form (from a {@code form.created} event). inAnswer maps each field key to
-     * its value (string, number, boolean or array of strings for multiselect). The v2 endpoint
+     * Answers a pending form (from a {@code form.created} event). inAnswer maps each field key to its
+     * value (string, number, boolean or array of strings for multiselect). The v2 endpoint
      * ({@code POST /api/session/{id}/form/{formID}/reply}, body {@code {answer}}) returns 204.
      */
     public boolean replyToForm(String inSessionId, String inFormId, JSONObject inAnswer)

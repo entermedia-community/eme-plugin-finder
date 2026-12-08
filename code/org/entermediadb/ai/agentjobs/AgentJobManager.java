@@ -1045,6 +1045,11 @@ public class AgentJobManager implements SkillStatusListener, CatalogEnabled
 		}
 
 		AgentJobStep step = job.findEnabled(stepid);
+		if (step == null && stepid.equals(job.getScenarioId()) && job.getSteps() != null && !job.getSteps().isEmpty())
+		{
+			// Named by scenario id only: start at the scenario's first step
+			step = job.getSteps().iterator().next();
+		}
 		if (step == null)
 		{
 			log.error("No step found for id: " + stepid + " in agentjob " + job.getId());

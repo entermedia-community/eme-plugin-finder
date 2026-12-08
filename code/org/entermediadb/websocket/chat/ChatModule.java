@@ -489,14 +489,17 @@ public class ChatModule extends BaseMediaModule
 	}
 
 	/** Channel type of the public (no login) sales bot chat. */
-	public static final String PUBLIC_CHANNEL_TYPE = "emesalesbotchat";
+	public static final String PUBLIC_CHANNEL_TYPE = "agentonboarding";
 
-	/** The user a public visitor chats as. Every visitor shares it; the channel id is what separates them. */
+	/**
+	 * The user a public visitor chats as. Every visitor shares it; the channel id is what separates
+	 * them.
+	 */
 	public static final String ANONYMOUS_USER = "anonymous";
 
 	/**
-	 * History of a public sales bot channel. Only channels of {@link #PUBLIC_CHANNEL_TYPE} are served, so this
-	 * cannot be used to read anyone's private chat.
+	 * History of a public sales bot channel. Only channels of {@link #PUBLIC_CHANNEL_TYPE} are served,
+	 * so this cannot be used to read anyone's private chat.
 	 */
 	public void loadPublicChannelHistory(WebPageRequest inReq)
 	{
@@ -761,14 +764,16 @@ public class ChatModule extends BaseMediaModule
 		MultiValued currentchannel = null;
 		if ("agenttutorchat".equals(channeltype))
 		{
-			currentchannel = (MultiValued) channelsearcher.query().exact("dataid", entity).exact("searchtype", channeldatamodule).exact("user", inReq.getUserName()).sort("refreshdateDown").searchOne();
+			currentchannel =
+				(MultiValued) channelsearcher.query().exact("dataid", entity).exact("searchtype", channeldatamodule).exact("user", inReq.getUserName()).sort("refreshdateDown").searchOne();
 			return currentchannel;
 		}
 
 		if ("emechatbotvendorchat".equals(channeltype))
 		{
 			// A chatbot visitor keeps one channel per vendor, only their own
-			currentchannel = (MultiValued) channelsearcher.query().exact("dataid", entity).exact("searchtype", channeldatamodule).exact("user", inReq.getUserName()).sort("refreshdateDown").searchOne();
+			currentchannel =
+				(MultiValued) channelsearcher.query().exact("dataid", entity).exact("searchtype", channeldatamodule).exact("user", inReq.getUserName()).sort("refreshdateDown").searchOne();
 			return currentchannel;
 		}
 
@@ -793,8 +798,12 @@ public class ChatModule extends BaseMediaModule
 				if (isowner)
 				{
 					// Owner of the entity can see all chats
-					currentchannel =
-						(MultiValued) channelsearcher.query().exact("dataid", entity.getId()).exact("searchtype", channeldatamodule).after("refreshdate", now.getTime()).sort("refreshdateDown").searchOne();
+					currentchannel = (MultiValued) channelsearcher.query()
+						.exact("dataid", entity.getId())
+						.exact("searchtype", channeldatamodule)
+						.after("refreshdate", now.getTime())
+						.sort("refreshdateDown")
+						.searchOne();
 				}
 				else
 				{
@@ -809,8 +818,12 @@ public class ChatModule extends BaseMediaModule
 			}
 			else
 			{
-				currentchannel =
-					(MultiValued) channelsearcher.query().exact("dataid", entity.getId()).exact("searchtype", channeldatamodule).after("refreshdate", now.getTime()).sort("refreshdateDown").searchOne();
+				currentchannel = (MultiValued) channelsearcher.query()
+					.exact("dataid", entity.getId())
+					.exact("searchtype", channeldatamodule)
+					.after("refreshdate", now.getTime())
+					.sort("refreshdateDown")
+					.searchOne();
 			}
 		}
 		else
