@@ -12,6 +12,7 @@ import org.entermediadb.ai.ChatMessageContext;
 import org.entermediadb.ai.agentjobs.AgentJobManager;
 import org.entermediadb.ai.llm.BasicLlmResponse;
 import org.entermediadb.mcp.client.OpenCodeClient;
+import org.entermediadb.websocket.chat.ChatModule;
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 import org.openedit.Data;
@@ -65,6 +66,7 @@ public class EmployeeChatSkill extends BaseSkill
 		}
 
 		EmployeeTurnMessage turn = new EmployeeTurnMessage();
+		turn.setShowTools(!isVisitorChat(messageContext.getChannel()));
 		try
 		{
 			streamTurn(messageContext, agentmessage, prompt.trim(), turn);
@@ -174,7 +176,10 @@ public class EmployeeChatSkill extends BaseSkill
 			if (data != null && data.get("id") != null)
 			{
 				inClient.replyToPermission(inSessionId, String.valueOf(data.get("id")), "reject");
-				inTurn.note("Not allowed here: " + data.get("action"));
+				if (inTurn.isShowTools())
+				{
+					inTurn.note("Not allowed here: " + data.get("action"));
+				}
 			}
 		}
 		else
@@ -191,6 +196,12 @@ public class EmployeeChatSkill extends BaseSkill
 		inAgentMessage.setValue("message", message.toJSONString());
 		inAgentMessage.setValue("messageplain", inTurn.plainText());
 		getMediaArchive().saveData("chatterbox", inAgentMessage);
+	}
+
+	/** A chat on the public site, where the user is not logged in */
+	protected boolean isVisitorChat(Data inChannel)
+	{
+		return ChatModule.PUBLIC_CHANNEL_TYPE.equals(inChannel.get("channeltype"));
 	}
 
 	/** The channel's OpenCode session, started in the user's workspace if it has none yet (or OpenCode has lost it) */
@@ -214,7 +225,12 @@ public class EmployeeChatSkill extends BaseSkill
 		}
 
 		String title = inPrompt.length() > 200 ? inPrompt.substring(0, 200) : inPrompt;
-		JSONObject session = inClient.createSession(title, folder.getAbsolutePath(), EmployeeWorkspace.permissions(getMediaArchive(), userid));
+		JSONArray permissions = EmployeeWorkspace.permissions(getMediaArchive(), userid);
+		if (isVisitorChat(channel))
+		{
+			permissions.add(EmployeeWorkspace.rule("edit", "*", "deny")); // anyone can open a visitor chat, so it changes no files
+		}
+		JSONObject session = inClient.createSession(title, folder.getAbsolutePath(), permissions);
 		sessionid = (String) session.get("id");
 		log.info("Started OpenCode session " + sessionid + " for channel " + channel.getId() + " in " + folder);
 

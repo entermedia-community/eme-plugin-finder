@@ -43,6 +43,7 @@ public class EmployeeTurnMessage
 	protected final Map<String, Segment> fieldByKey = new HashMap<String, Segment>();
 	protected final MarkdownToQuill fieldMarkdown = new MarkdownToQuill();
 
+	protected boolean fieldShowTools = true;
 	protected JSONArray fieldSentOps = new JSONArray();
 	protected String fieldSentStatus;
 	protected int fieldSeq;
@@ -55,6 +56,17 @@ public class EmployeeTurnMessage
 	// ---------------------------------------------------------------------
 	// Events
 	// ---------------------------------------------------------------------
+
+	/** Whether the message has a line for each tool OpenCode uses; off for visitors, who should not see them */
+	public void setShowTools(boolean inShowTools)
+	{
+		fieldShowTools = inShowTools;
+	}
+
+	public boolean isShowTools()
+	{
+		return fieldShowTools;
+	}
 
 	/** Applies one OpenCode event for this session; events that do not change the message are ignored */
 	public void apply(JSONObject inEvent)
@@ -262,7 +274,10 @@ public class EmployeeTurnMessage
 				ops.addAll(fieldMarkdown.toOps(segment.text.toString()));
 				break;
 			case "tool":
-				ops.addAll(line(toolLine(segment), false));
+				if (fieldShowTools)
+				{
+					ops.addAll(line(toolLine(segment), false));
+				}
 				break;
 			case "note":
 				ops.addAll(line(segment.text.toString(), false));
