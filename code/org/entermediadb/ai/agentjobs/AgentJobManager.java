@@ -1284,6 +1284,16 @@ public class AgentJobManager implements SkillStatusListener, CatalogEnabled
 
 		MultiValued function = inAutomationStep.getAgentJobStepData();
 
+		// A reply to a system message with text (such as the greeting) shows no loader. It is saved to get an id,
+		// and stays out of the chat history until it has something to say.
+		MultiValued usermessage = chatMessageContext.getUserMessage();
+		if (usermessage != null && usermessage != agentmessage && "system".equals(usermessage.get("messagetype")))
+		{
+			agentmessage.setValue("messagetype", "system");
+			getMediaArchive().saveData("chatterbox", agentmessage);
+			return;
+		}
+
 		String processingmessage = null;
 		if (function != null)
 		{
@@ -1360,6 +1370,7 @@ public class AgentJobManager implements SkillStatusListener, CatalogEnabled
 			if (updatedMessage != null)
 			{
 				agentmessage.setValue("message", updatedMessage); // Final message
+				agentmessage.setValue("messagetype", "message");
 			}
 
 			String messageplain = agentmessage.get("messageplain");

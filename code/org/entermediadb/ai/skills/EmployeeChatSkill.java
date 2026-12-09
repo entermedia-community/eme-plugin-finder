@@ -50,15 +50,20 @@ public class EmployeeChatSkill extends BaseSkill
 	{
 		ChatMessageContext messageContext = (ChatMessageContext) inContext;
 		MultiValued usermessage = messageContext.getUserMessage();
+		MultiValued agentmessage = messageContext.getAgentMessage();
+
 		String prompt = usermessage == null ? null : usermessage.get("message");
+		// A system message without text is also the one the reply goes into, so it only holds the loader
+		if (usermessage != null && usermessage.getId().equals(agentmessage.getId()))
+		{
+			prompt = null;
+		}
 		if (prompt == null || prompt.trim().isEmpty())
 		{
-			// Arriving from the menu with nothing to say yet
 			reply(inContext, textOps("What would you like me to do?"), "What would you like me to do?", "done");
 			return;
 		}
 
-		MultiValued agentmessage = messageContext.getAgentMessage();
 		EmployeeTurnMessage turn = new EmployeeTurnMessage();
 		try
 		{

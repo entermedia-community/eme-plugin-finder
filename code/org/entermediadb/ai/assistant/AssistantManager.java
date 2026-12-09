@@ -311,7 +311,8 @@ public class AssistantManager extends BaseAiManager
 
 		// Add new agentmessage
 		MultiValued agentmessage = null;
-		if ("system".equals(recentmessage.get("messagetype")))
+		// A system message with text is read by the agent and stays hidden, so the reply gets its own message
+		if ("system".equals(recentmessage.get("messagetype")) && recentmessage.get("message") == null)
 		{
 			agentmessage = recentmessage;
 		}

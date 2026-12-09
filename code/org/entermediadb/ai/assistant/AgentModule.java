@@ -205,6 +205,7 @@ public class AgentModule extends BaseMediaModule
 		inReq.putPageValue("agentcontext", chatAgentContext);
 
 		boolean firesystemmessage = false;
+		String systemmessage = null;
 
 		String functionname = inReq.getRequestParameter("functionname");
 
@@ -243,6 +244,8 @@ public class AgentModule extends BaseMediaModule
 			mediaArchive.saveData("channel", chatAgentContext.getChannel());
 
 			firesystemmessage = true;
+			// Set in the page's xconf; sent to the agent when a chat starts, never shown in the chat
+			systemmessage = inReq.getPage().get("greetingmessage");
 
 			if (functionname == null)
 			{
@@ -288,7 +291,7 @@ public class AgentModule extends BaseMediaModule
 		mediaArchive.saveData("agentcontext", chatAgentContext);
 		inReq.putPageValue("currentfunction", functionname);
 		// assistantManager.sendSystemMessage(chatAgentContext, inReq.getUserName(), functionname);
-		assistantManager.sendSystemMessage(chatAgentContext, inReq.getUserName(), null, functionname);
+		assistantManager.sendSystemMessage(chatAgentContext, inReq.getUserName(), systemmessage, functionname);
 	}
 
 	/**

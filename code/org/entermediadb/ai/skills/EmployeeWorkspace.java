@@ -125,6 +125,7 @@ public class EmployeeWorkspace
 			}
 		}
 		syncSkills(inArchive, inUserId, user);
+		syncInstructions(inArchive, inUserId, user);
 		//Create the .env file for the user if it doesn't exist
 		File env = new File(user, ".env");
 		if (!env.exists())
@@ -242,6 +243,24 @@ public class EmployeeWorkspace
 			return;
 		}
 		copyChanged(source, new File(inUserFolder, ".agents/skills"));
+	}
+
+	/** Copies /site/[userid]/AGENTS.md, the instructions OpenCode reads in every session, into the user's folder */
+	protected static void syncInstructions(MediaArchive inArchive, String inUserId, File inUserFolder)
+	{
+		ContentItem source = inArchive.getPageManager().getRepository().get("/site/" + requireSafeUserId(inUserId) + "/AGENTS.md");
+		if (source == null || !source.exists())
+		{
+			return;
+		}
+		try
+		{
+			Files.copy(new File(source.getAbsolutePath()).toPath(), new File(inUserFolder, "AGENTS.md").toPath(), StandardCopyOption.REPLACE_EXISTING);
+		}
+		catch (IOException e)
+		{
+			throw new OpenEditException("Could not copy AGENTS.md to " + inUserFolder.getAbsolutePath(), e);
+		}
 	}
 
 	protected static void copyChanged(File inFrom, File inTo)

@@ -300,7 +300,8 @@ public class ChatConnection extends Endpoint implements MessageHandler.Partial<S
 					userid = userval.toString();
 				}
 				User auser = archive.getUser(userid);
-				String name = auser.getFirstName();
+				// The public chat's anonymous user may have no user record
+				String name = auser == null ? null : auser.getFirstName();
 				if (name == null)
 				{
 					name = "";
