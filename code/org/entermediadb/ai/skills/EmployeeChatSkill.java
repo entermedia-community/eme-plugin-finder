@@ -192,7 +192,7 @@ public class EmployeeChatSkill extends BaseSkill
 	protected String findOrCreateSession(OpenCodeClient inClient, ChatMessageContext inContext, String inPrompt)
 	{
 		Data channel = inContext.getChannel();
-		String userid = channel.get("user");
+		String userid = EmployeeWorkspace.workspaceUserOf(channel);
 		File folder = EmployeeWorkspace.folderFor(getMediaArchive(), userid);
 
 		// A session is only reused when it works in the user's session folder. One saved from before the folders

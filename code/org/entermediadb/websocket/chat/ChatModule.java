@@ -675,6 +675,16 @@ public class ChatModule extends BaseMediaModule
 
 		currentchannel.setValue("user", channeluser);
 		currentchannel.setValue("channeltype", channeltype);
+		if (PUBLIC_CHANNEL_TYPE.equals(channeltype))
+		{
+			// Fixed in the xconf, so a visitor cannot choose whose workspace the chat runs in
+			String workspaceuser = inReq.findActionValue("workspaceuser");
+			if (workspaceuser == null)
+			{
+				workspaceuser = inReq.findValue("workspaceuser");
+			}
+			currentchannel.setValue("workspaceuser", workspaceuser);
+		}
 
 		Calendar now = Calendar.getInstance();
 		now.add(Calendar.SECOND, -1);

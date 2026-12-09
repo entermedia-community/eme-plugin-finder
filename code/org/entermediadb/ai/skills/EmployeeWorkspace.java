@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -49,6 +50,20 @@ public class EmployeeWorkspace
 			throw new OpenEditException("Not a usable user id for an employee workspace: " + inUserId);
 		}
 		return inUserId;
+	}
+
+	/**
+	 * The user whose workspace a chat runs in: the channel's workspaceuser when it has one (the public sales bot runs in the sales
+	 * person's workspace, set in the xconf), otherwise the channel's own user.
+	 */
+	public static String workspaceUserOf(Data inChannel)
+	{
+		String workspaceuser = inChannel.get("workspaceuser");
+		if (workspaceuser != null && !workspaceuser.trim().isEmpty())
+		{
+			return workspaceuser.trim();
+		}
+		return inChannel.get("user");
 	}
 
 	/** The folder that holds every user's folder */
@@ -109,6 +124,7 @@ public class EmployeeWorkspace
 				}
 			}
 		}
+		syncSkills(inArchive, inUserId, user);
 		//Create the .env file for the user if it doesn't exist
 		File env = new File(user, ".env");
 		if (!env.exists())
@@ -202,6 +218,61 @@ public class EmployeeWorkspace
 		}
 	}
 
+	/**
+	 * The folder a user's skills are kept in inside the project: /site/[userid]/skills (webapp/site/eChristopher/skills). A user
+	 * with such a folder gets exactly those skills. The shared skills are not offered to them (see skillsFor).
+	 */
+	protected static File sourceSkills(MediaArchive inArchive, String inUserId)
+	{
+		ContentItem source = inArchive.getPageManager().getRepository().get("/site/" + requireSafeUserId(inUserId) + "/skills");
+		File folder = source == null ? null : new File(source.getAbsolutePath());
+		return folder != null && folder.isDirectory() ? folder : null;
+	}
+
+	/**
+	 * Copies the user's skills from the project into [userid]/.agents/skills, on every call, so an edited skill reaches the next
+	 * session. It copies (not links) because a session may not read outside its folder. A file is copied only when it differs; nothing
+	 * is deleted from the workspace, remove a retired skill there by hand.
+	 */
+	protected static void syncSkills(MediaArchive inArchive, String inUserId, File inUserFolder)
+	{
+		File source = sourceSkills(inArchive, inUserId);
+		if (source == null)
+		{
+			return;
+		}
+		copyChanged(source, new File(inUserFolder, ".agents/skills"));
+	}
+
+	protected static void copyChanged(File inFrom, File inTo)
+	{
+		File[] children = inFrom.listFiles();
+		if (children == null)
+		{
+			return;
+		}
+		inTo.mkdirs();
+		for (File child : children)
+		{
+			File target = new File(inTo, child.getName());
+			if (child.isDirectory())
+			{
+				copyChanged(child, target);
+			}
+			else if (!target.isFile() || target.length() != child.length() || target.lastModified() < child.lastModified())
+			{
+				try
+				{
+					Files.copy(child.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+				}
+				catch (IOException e)
+				{
+					throw new OpenEditException("Could not copy " + child.getAbsolutePath() + " to " + target.getAbsolutePath(), e);
+				}
+			}
+		}
+	}
+
 	/** The ids of the skills in a folder of skills, empty when there is none */
 	protected static Set<String> skillIds(File inSkillsFolder)
 	{
@@ -224,6 +295,12 @@ public class EmployeeWorkspace
 	public static Set<String> skillsFor(MediaArchive inArchive, String inUserId)
 	{
 		Set<String> ids = new LinkedHashSet<String>();
+		if (sourceSkills(inArchive, inUserId) != null)
+		{
+			// A user with a skills folder in the project (the sales bot) gets only those
+			ids.addAll(skillIds(new File(userFolder(inUserId), ".agents/skills")));
+			return ids;
+		}
 		ContentItem shared = inArchive.getPageManager().getRepository().get("/system/workspaces/skills");
 		ids.addAll(skillIds(new File(shared.getAbsolutePath())));
 		ids.addAll(skillIds(new File(userFolder(inUserId), ".agents/skills")));
