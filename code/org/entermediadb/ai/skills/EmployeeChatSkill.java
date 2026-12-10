@@ -209,6 +209,10 @@ public class EmployeeChatSkill extends BaseSkill
 	{
 		Data channel = inContext.getChannel();
 		String userid = EmployeeWorkspace.workspaceUserOf(channel);
+		if (isVisitorChat(channel))
+		{
+			EmployeeWorkspace.seedSalesWorkspace(getMediaArchive(), userid);
+		}
 		File folder = EmployeeWorkspace.folderFor(getMediaArchive(), userid);
 
 		// A session is only reused when it works in the user's session folder. One saved from before the folders
@@ -229,6 +233,12 @@ public class EmployeeChatSkill extends BaseSkill
 		if (isVisitorChat(channel))
 		{
 			permissions.add(EmployeeWorkspace.rule("edit", "*", "deny")); // anyone can open a visitor chat, so it changes no files
+			// Only the sales bot's own skills, not the ones shared with employees
+			permissions.add(EmployeeWorkspace.rule("skill", "*", "deny"));
+			for (String skill : EmployeeWorkspace.workspaceSkills(userid))
+			{
+				permissions.add(EmployeeWorkspace.rule("skill", skill, "allow"));
+			}
 		}
 		JSONObject session = inClient.createSession(title, folder.getAbsolutePath(), permissions);
 		sessionid = (String) session.get("id");

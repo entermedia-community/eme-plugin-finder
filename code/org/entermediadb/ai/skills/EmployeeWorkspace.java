@@ -219,6 +219,34 @@ public class EmployeeWorkspace
 		}
 	}
 
+	/** The sales bot user whose skills and instructions a new sales workspace starts with */
+	protected static final String DEFAULT_SALES_USER = "eChristopher";
+
+	/**
+	 * Starts the workspace of a sales bot user that has no skills folder in the project with a copy of the default sales
+	 * user's skills and AGENTS.md. Does nothing once the workspace exists. Call it before folderFor, which creates the workspace.
+	 */
+	public static void seedSalesWorkspace(MediaArchive inArchive, String inUserId)
+	{
+		File user = userFolder(inUserId);
+		if (user.exists() || sourceSkills(inArchive, inUserId) != null)
+		{
+			return;
+		}
+		File skills = sourceSkills(inArchive, DEFAULT_SALES_USER);
+		if (skills != null)
+		{
+			copyChanged(skills, new File(user, ".agents/skills"));
+			syncInstructions(inArchive, DEFAULT_SALES_USER, user);
+		}
+	}
+
+	/** The ids of the skills in the user's workspace, without the shared ones */
+	public static Set<String> workspaceSkills(String inUserId)
+	{
+		return skillIds(new File(userFolder(inUserId), ".agents/skills"));
+	}
+
 	/**
 	 * The folder a user's skills are kept in inside the project: /site/[userid]/skills (webapp/site/eChristopher/skills). A user
 	 * with such a folder gets exactly those skills. The shared skills are not offered to them (see skillsFor).
