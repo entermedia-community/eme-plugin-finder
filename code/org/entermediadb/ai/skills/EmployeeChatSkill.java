@@ -46,6 +46,10 @@ public class EmployeeChatSkill extends BaseSkill
 	/** The longest quiet wait before looking at the clock again; nothing else wakes the thread while OpenCode is silent */
 	protected static final long QUIET_WAIT_MS = TimeUnit.MINUTES.toMillis(1);
 
+	/** "scenario.step", so running it also switches the chat to that scenario */
+	protected static final String REQUEST_MEETING_FUNCTION = "eme_chatbot_request_meeting.eme_chatbot_request_meeting_confirm";
+	protected static final String VISITOR_CHAT_FUNCTION = "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm";
+
 	@Override
 	public void process(AgentContext inContext)
 	{
@@ -83,12 +87,22 @@ public class EmployeeChatSkill extends BaseSkill
 			turn.fail("OpenCode could not run this: " + e.getMessage());
 		}
 
+		boolean requestMeeting = turn.isMeetingRequested() && "done".equals(turn.getStatus()) && isVisitorChat(messageContext.getChannel());
 		JSONArray ops = turn.ops();
+		String plain = turn.plainText();
 		if (ops.isEmpty())
 		{
-			ops = textOps("OpenCode finished without saying anything.");
+			plain = requestMeeting ? "Sure, you can request a meeting here." : "OpenCode finished without saying anything.";
+			ops = textOps(plain);
 		}
-		reply(inContext, ops, turn.plainText(), turn.getStatus());
+		if (!requestMeeting)
+		{
+			reply(inContext, ops, plain, turn.getStatus());
+			return;
+		}
+		// The meeting scenario has no visitor chat step, so name the scenario too: the next typed message switches back
+		reply(inContext, ops, plain, turn.getStatus(), VISITOR_CHAT_FUNCTION);
+		getAssistantManager().sendSystemMessage(messageContext, messageContext.getChannel().get("user"), null, REQUEST_MEETING_FUNCTION);
 	}
 
 	/** Runs the prompt in the channel's session, sending the message's changes as they happen, until the turn ends */
@@ -263,8 +277,13 @@ public class EmployeeChatSkill extends BaseSkill
 	 * Saves and sends the finished message whole (clients that missed a patch catch up here) and keeps this
 	 * step as the one that handles the next message. inStatus goes out as messagestatus.
 	 */
-	@SuppressWarnings("unchecked")
 	protected void reply(AgentContext inContext, JSONArray inOps, String inPlainText, String inStatus)
+	{
+		reply(inContext, inOps, inPlainText, inStatus, inContext.getCurrentAgentJobStep().getEnabledId());
+	}
+
+	@SuppressWarnings("unchecked")
+	protected void reply(AgentContext inContext, JSONArray inOps, String inPlainText, String inStatus, String inNextFunction)
 	{
 		JSONObject message = new JSONObject();
 		message.put("ops", inOps);
@@ -272,7 +291,7 @@ public class EmployeeChatSkill extends BaseSkill
 		BasicLlmResponse response = new BasicLlmResponse();
 		response.setMessage(message.toJSONString());
 		response.setMessagePlain(inPlainText);
-		response.setNextAutomationStep(inContext.getCurrentAgentJobStep().getEnabledId());
+		response.setNextAutomationStep(inNextFunction);
 		inContext.setLastResponse(response);
 		inContext.put("messagestatus", inStatus);
 		processCompleted(inContext);

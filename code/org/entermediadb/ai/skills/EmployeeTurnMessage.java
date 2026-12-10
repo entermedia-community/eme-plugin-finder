@@ -28,6 +28,9 @@ public class EmployeeTurnMessage
 	protected static final String NOTE_COLOR = "#777777";
 	protected static final String ERROR_COLOR = "#c62828";
 
+	/** The sales bot skill replies with this to open the meeting request form; it is never shown */
+	public static final String MEETING_MARKER = "[[request_meeting]]";
+
 	/** A piece of the message: reply text (markdown), a line about a tool, or an error */
 	protected static class Segment
 	{
@@ -271,7 +274,11 @@ public class EmployeeTurnMessage
 			switch (segment.kind)
 			{
 			case "text":
-				ops.addAll(fieldMarkdown.toOps(segment.text.toString()));
+				String visible = visibleText(segment);
+				if (!visible.isEmpty())
+				{
+					ops.addAll(fieldMarkdown.toOps(visible));
+				}
 				break;
 			case "tool":
 				if (fieldShowTools)
@@ -304,10 +311,41 @@ public class EmployeeTurnMessage
 				{
 					plain.append("\n");
 				}
-				plain.append(segment.text);
+				plain.append("text".equals(segment.kind) ? visibleText(segment) : segment.text);
 			}
 		}
 		return plain.toString().trim();
+	}
+
+	/** Whether the reply asks for the meeting request form */
+	public boolean isMeetingRequested()
+	{
+		for (Segment segment : fieldSegments)
+		{
+			if ("text".equals(segment.kind) && segment.text.indexOf(MEETING_MARKER) >= 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Reply text without the meeting marker, including one that has only partly arrived */
+	protected String visibleText(Segment inSegment)
+	{
+		String text = inSegment.text.toString().replace(MEETING_MARKER, "");
+		if (inSegment == fieldOpenText)
+		{
+			for (int length = MEETING_MARKER.length() - 1; length > 0; length--)
+			{
+				if (text.endsWith(MEETING_MARKER.substring(0, length)))
+				{
+					text = text.substring(0, text.length() - length);
+					break;
+				}
+			}
+		}
+		return text.trim().isEmpty() ? "" : text;
 	}
 
 	protected String toolLine(Segment inTool)
