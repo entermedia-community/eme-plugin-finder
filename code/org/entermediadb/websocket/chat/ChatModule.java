@@ -520,7 +520,7 @@ public class ChatModule extends BaseMediaModule
 
 	/**
 	 * The sales emeprofile a public visitor asked for with the {@code profile} parameter, or null when they did not ask for
-	 * one. Its id must be in the comma separated {@code publicprofiles} property of the xconf: the profile's owner is the user
+	 * one (a chat that already exists, or a form posted to it, does not repeat it). Its id must be in the comma separated {@code publicprofiles} property of the xconf: the profile's owner is the user
 	 * whose workspace the chat runs in, so an unlisted profile must never be reachable.
 	 */
 	protected Data requestedPublicProfile(WebPageRequest inReq)
@@ -544,6 +544,19 @@ public class ChatModule extends BaseMediaModule
 		}
 		EmployeeWorkspace.requireSafeUserId(owner);
 		return profile;
+	}
+
+	/**
+	 * The salesperson of a public sales bot, for the embed button: the profile asked for, which is required. Opens no channel.
+	 */
+	public void loadPublicSalesperson(WebPageRequest inReq)
+	{
+		Data profile = requestedPublicProfile(inReq);
+		if (profile == null)
+		{
+			throw new IllegalArgumentException("profile is required");
+		}
+		inReq.putPageValue("salesperson", profile);
 	}
 
 	/**
@@ -608,16 +621,12 @@ public class ChatModule extends BaseMediaModule
 		String entityid = null;
 		if (PUBLIC_CHANNEL_TYPE.equals(channeltype))
 		{
-			// The public bot answers as the profile the visitor picked from the xconf's list, or else the one fixed in the xconf
-			entityid = publicprofile == null ? null : publicprofile.getId();
-			if (entityid == null)
+			// The public bot answers as the profile the visitor picked from the xconf's list
+			if (publicprofile == null)
 			{
-				entityid = inReq.findActionValue("entityid");
+				throw new IllegalArgumentException("profile is required to start a public chat");
 			}
-			if (entityid == null)
-			{
-				entityid = inReq.findValue("entityid");
-			}
+			entityid = publicprofile.getId();
 		}
 		else
 		{
@@ -720,17 +729,8 @@ public class ChatModule extends BaseMediaModule
 		currentchannel.setValue("channeltype", channeltype);
 		if (PUBLIC_CHANNEL_TYPE.equals(channeltype))
 		{
-			// The chat runs in the workspace of the chosen profile's owner; without a choice the xconf's default answers
-			String workspaceuser = publicprofile == null ? null : publicprofile.get("owner");
-			if (workspaceuser == null)
-			{
-				workspaceuser = inReq.findActionValue("workspaceuser");
-			}
-			if (workspaceuser == null)
-			{
-				workspaceuser = inReq.findValue("workspaceuser");
-			}
-			currentchannel.setValue("workspaceuser", workspaceuser);
+			// The chat runs in the workspace of the chosen profile's owner, never one a visitor typed
+			currentchannel.setValue("workspaceuser", publicprofile.get("owner"));
 		}
 
 		Calendar now = Calendar.getInstance();
