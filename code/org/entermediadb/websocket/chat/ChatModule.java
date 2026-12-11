@@ -27,6 +27,7 @@ import java.util.Map;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.entermediadb.ai.AgentContext;
+import org.entermediadb.ai.skills.EmployeeWorkspace;
 import org.entermediadb.asset.Asset;
 import org.entermediadb.asset.MediaArchive;
 import org.entermediadb.asset.modules.BaseMediaModule;
@@ -518,6 +519,34 @@ public class ChatModule extends BaseMediaModule
 	}
 
 	/**
+	 * The sales emeprofile a public visitor asked for with the {@code profile} parameter, or null when they did not ask for
+	 * one. Its id must be in the comma separated {@code publicprofiles} property of the xconf: the profile's owner is the user
+	 * whose workspace the chat runs in, so an unlisted profile must never be reachable.
+	 */
+	protected Data requestedPublicProfile(WebPageRequest inReq)
+	{
+		String profileid = inReq.getRequestParameter("profile");
+		if (profileid == null || profileid.isEmpty())
+		{
+			return null;
+		}
+		// Path values only: a request parameter must not be able to supply the list
+		String allowed = inReq.findPathValue("publicprofiles");
+		if (allowed == null || !Arrays.asList(allowed.trim().split("\\s*,\\s*")).contains(profileid))
+		{
+			throw new IllegalArgumentException("Not a public sales profile: " + profileid);
+		}
+		Data profile = getMediaArchive(inReq).getCachedData("emeprofile", profileid);
+		String owner = profile == null ? null : profile.get("owner");
+		if (owner == null || owner.isEmpty())
+		{
+			throw new IllegalArgumentException("The sales profile " + profileid + " has no owner to run the chat as");
+		}
+		EmployeeWorkspace.requireSafeUserId(owner);
+		return profile;
+	}
+
+	/**
 	 * Load existing channel or creates new
 	 * 
 	 * @param inReq
@@ -528,6 +557,11 @@ public class ChatModule extends BaseMediaModule
 		Searcher channelsearcher = archive.getSearcher("channel");
 		String channel = inReq.findValue("channel");
 		MultiValued currentchannel = null;
+		Data publicprofile = null;
+		if (PUBLIC_CHANNEL_TYPE.equals(inReq.findValue("channeltype")))
+		{
+			publicprofile = requestedPublicProfile(inReq);
+		}
 
 		if (channel == null)
 		{
@@ -546,6 +580,11 @@ public class ChatModule extends BaseMediaModule
 			if (currentchannel != null && PUBLIC_CHANNEL_TYPE.equals(inReq.findValue("channeltype")) && !PUBLIC_CHANNEL_TYPE.equals(currentchannel.get("channeltype")))
 			{
 				// The public endpoint must never attach to someone's private channel
+				currentchannel = null;
+			}
+			if (currentchannel != null && publicprofile != null && !publicprofile.getId().equals(currentchannel.get("dataid")))
+			{
+				// A chat with one salesperson is never continued by another
 				currentchannel = null;
 			}
 			if (currentchannel != null)
@@ -569,8 +608,12 @@ public class ChatModule extends BaseMediaModule
 		String entityid = null;
 		if (PUBLIC_CHANNEL_TYPE.equals(channeltype))
 		{
-			// The public bot answers as the profile fixed in its xconf; a visitor cannot pick another one
-			entityid = inReq.findActionValue("entityid");
+			// The public bot answers as the profile the visitor picked from the xconf's list, or else the one fixed in the xconf
+			entityid = publicprofile == null ? null : publicprofile.getId();
+			if (entityid == null)
+			{
+				entityid = inReq.findActionValue("entityid");
+			}
 			if (entityid == null)
 			{
 				entityid = inReq.findValue("entityid");
@@ -677,8 +720,12 @@ public class ChatModule extends BaseMediaModule
 		currentchannel.setValue("channeltype", channeltype);
 		if (PUBLIC_CHANNEL_TYPE.equals(channeltype))
 		{
-			// Fixed in the xconf, so a visitor cannot choose whose workspace the chat runs in
-			String workspaceuser = inReq.findActionValue("workspaceuser");
+			// The chat runs in the workspace of the chosen profile's owner; without a choice the xconf's default answers
+			String workspaceuser = publicprofile == null ? null : publicprofile.get("owner");
+			if (workspaceuser == null)
+			{
+				workspaceuser = inReq.findActionValue("workspaceuser");
+			}
 			if (workspaceuser == null)
 			{
 				workspaceuser = inReq.findValue("workspaceuser");
