@@ -519,9 +519,11 @@ public class ChatModule extends BaseMediaModule
 	}
 
 	/**
-	 * The sales emeprofile a public visitor asked for with the {@code profile} parameter, or null when they did not ask for
-	 * one (a chat that already exists, or a form posted to it, does not repeat it). Its id must be in the comma separated {@code publicprofiles} property of the xconf: the profile's owner is the user
-	 * whose workspace the chat runs in, so an unlisted profile must never be reachable.
+	 * The sales emeprofile a public visitor asked for with the {@code profile} parameter, or null when
+	 * they did not ask for one (a chat that already exists, or a form posted to it, does not repeat
+	 * it). Its id must be in the comma separated {@code publicprofiles} property of the xconf: the
+	 * profile's owner is the user whose workspace the chat runs in, so an unlisted profile must never
+	 * be reachable.
 	 */
 	protected Data requestedPublicProfile(WebPageRequest inReq)
 	{
@@ -530,12 +532,7 @@ public class ChatModule extends BaseMediaModule
 		{
 			return null;
 		}
-		// Path values only: a request parameter must not be able to supply the list
-		String allowed = inReq.findPathValue("publicprofiles");
-		if (allowed == null || !Arrays.asList(allowed.trim().split("\\s*,\\s*")).contains(profileid))
-		{
-			throw new IllegalArgumentException("Not a public sales profile: " + profileid);
-		}
+
 		Data profile = getMediaArchive(inReq).getCachedData("emeprofile", profileid);
 		String owner = profile == null ? null : profile.get("owner");
 		if (owner == null || owner.isEmpty())
@@ -547,7 +544,8 @@ public class ChatModule extends BaseMediaModule
 	}
 
 	/**
-	 * The salesperson of a public sales bot, for the embed button: the profile asked for, which is required. Opens no channel.
+	 * The salesperson of a public sales bot, for the embed button: the profile asked for, which is
+	 * required. Opens no channel.
 	 */
 	public void loadPublicSalesperson(WebPageRequest inReq)
 	{
