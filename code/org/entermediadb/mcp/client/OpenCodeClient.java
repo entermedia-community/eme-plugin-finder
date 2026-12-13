@@ -86,8 +86,6 @@ public class OpenCodeClient implements CatalogEnabled
     // Basic auth credentials for the OpenCode server (see "opencode pair"). The username is
     // fixed by the server; the password is generated at pairing time and typically kept in the
     // aiserver data list in base64 form.
-    protected String fieldUsername = "opencode";
-    protected String fieldPassword;
     protected ModuleManager fieldModuleManager;
     protected String fieldCatalogId;
     protected MediaArchive fieldMediaArchive;
@@ -159,10 +157,11 @@ public class OpenCodeClient implements CatalogEnabled
      */
     public void loadBasicAuthFromAiServer()
     {
-        Data server = getMediaArchive().getData("aiserver", "opencode");
+        Data server = getMediaArchive().getCachedData("aiserver", "opencode");
         String token = stringOf(server.get("serverapikey"));
 
         getConnection().putSharedHeader("Authorization", "Basic " + token);
+        log.info("opencode login Authorization : Basic " + token);
     }
 
     public HttpSharedConnection getConnection()
@@ -269,7 +268,8 @@ public class OpenCodeClient implements CatalogEnabled
             try
             {
                 String endpoint = getServerUrl() + "/api/event";
-                log.info("Start listening to: " + endpoint);
+                log.info("Start listening to: " + endpoint + " Headers " + getConnection().getSharedHeaders());
+
                 HttpGet method = new HttpGet(endpoint);
                 method.addHeader("Accept", "text/event-stream");
                 response = getConnection().sharedExecute(method);
