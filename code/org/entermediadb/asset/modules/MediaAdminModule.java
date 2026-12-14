@@ -4,16 +4,11 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -49,6 +44,8 @@ import org.openedit.page.manage.PageManager;
 import org.openedit.servlet.SiteData;
 import org.openedit.users.User;
 import org.openedit.util.DateStorageUtil;
+import org.openedit.util.Exec;
+import org.openedit.util.ExecResult;
 import org.openedit.util.JSONParser;
 import org.openedit.util.PathUtilities;
 import org.openedit.util.ZipUtil;
@@ -1380,7 +1377,10 @@ public class MediaAdminModule extends BaseMediaModule
 	}
 
 	// ---------------------------------------------------------------------------------------------
-	// Services keys (Llama, OpenCode), stored in the main .env file at the project root
+	// Services keys (Llama, OpenCode): saved by running bin/opencodeglobal.sh setkeys, which
+	// stores them in the main .env file at the project root (LOCAL_LLAMA_API_KEY /
+	// OPENCODE_PASSWORD), renders the opencode config, restarts the service and stores the keys
+	// in mediadb. This module only reads .env back for the form prefill.
 	// ---------------------------------------------------------------------------------------------
 
 	public static final String ENV_LOCAL_LLAMA_API_KEY = "LOCAL_LLAMA_API_KEY";
@@ -1423,7 +1423,7 @@ public class MediaAdminModule extends BaseMediaModule
 
 	/**
 	 * Reads the services keys (Llama, OpenCode) from the main .env file and exposes them as page
-	 * values: llamaKeyId, llamaKeyValue, opencodeKeyId, opencodeKeyValue.
+	 * values: llamakeyvalue, opencodepasswordvalue.
 	 */
 	public void loadServicesKeys(WebPageRequest inReq) throws Exception
 	{
@@ -1433,49 +1433,40 @@ public class MediaAdminModule extends BaseMediaModule
 	}
 
 	/**
-	 * Saves the services keys posted by the form back to the main .env file, replacing the LLAMA-KEY /
-	 * OPENCODE-KEY lines (appending them when they are not there yet). An empty form field clears its
-	 * variable.
+	 * Saves the services keys posted by the form by running
+	 * bin/opencodeglobal.sh setkeys [--llama-key KEY] [--opencode-password PW], which updates the
+	 * main .env file, renders the opencode config, restarts the service and stores the keys in
+	 * mediadb. An empty form field is simply not passed, so the script keeps the existing value.
 	 */
 	public void saveServicesKeys(WebPageRequest inReq) throws Exception
 	{
-		File envFile = getServerEnvFile();
-		// LinkedHashMap so missing keys are appended in a stable order (LLAMA_KEY_VALUE, ...)
-		Map<String, String> values = new LinkedHashMap<String, String>();
-		values.put(ENV_LOCAL_LLAMA_API_KEY, inReq.getRequestParameter("llamakeyvalue"));
-		values.put(ENV_OPENCODE_PASSWORD, inReq.getRequestParameter("opencodepasswordvalue"));
+		String llamaKey = trimEnvValue(inReq.getRequestParameter("llamakeyvalue"));
+		String opencodePassword = trimEnvValue(inReq.getRequestParameter("opencodepasswordvalue"));
 
-		Path path = envFile.toPath().toAbsolutePath();
-		List<String> lines = new ArrayList<String>();
-		if (Files.exists(path))
+		File script = new File(getRoot(), "../bin/opencodeglobal.sh");
+		List<String> args = new ArrayList<String>();
+		args.add("setkeys");
+		if (llamaKey != null)
 		{
-			lines.addAll(Files.readAllLines(path, StandardCharsets.UTF_8));
+			args.add("--llama-key");
+			args.add(llamaKey);
+		}
+		if (opencodePassword != null)
+		{
+			args.add("--opencode-password");
+			args.add(opencodePassword);
 		}
 
-		// Replace the line of each key we manage; keep everything else untouched
-		for (int i = 0; i < lines.size(); i++)
+		Exec exec = (Exec) getModuleManager().getBean("exec");
+		// The script restarts the opencode service, so give it a generous time limit
+		ExecResult result = exec.runExec(script.getAbsolutePath(), args, true, 300000);
+		if (!result.isRunOk())
 		{
-			String line = lines.get(i);
-			int eq = line.indexOf('=');
-			if (eq <= 0)
-			{
-				continue;
-			}
-			String key = line.substring(0, eq).trim();
-			if (values.containsKey(key))
-			{
-				lines.set(i, key + "=" + (values.get(key) == null ? "" : values.get(key)));
-				values.remove(key);
-			}
+			String error = result.getStandardError();
+			log.error("opencodeglobal.sh setkeys failed (exit " + result.getReturnValue() + "): " + error);
+			throw new OpenEditException("Could not save the service keys: " + (error == null || error.isEmpty() ? "exit code " + result.getReturnValue() : error.trim()));
 		}
-		// Keys that were not in the file get appended
-		for (Map.Entry<String, String> entry : values.entrySet())
-		{
-			lines.add(entry.getKey() + "=" + (entry.getValue() == null ? "" : entry.getValue()));
-		}
-
-		Files.write(path, lines, StandardCharsets.UTF_8);
-		log.info("Saved services keys to " + envFile);
+		log.info("Saved services keys via " + script + ": " + result.getStandardOut());
 
 		loadServicesKeys(inReq);
 	}
