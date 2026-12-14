@@ -1,15 +1,22 @@
 package org.entermediadb.asset.modules;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.entermediadb.asset.Category;
@@ -1370,6 +1377,107 @@ public class MediaAdminModule extends BaseMediaModule
 
 		}
 
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Services keys (Llama, OpenCode), stored in the main .env file at the project root
+	// ---------------------------------------------------------------------------------------------
+
+	public static final String ENV_LLAMA_KEY = "LLAMA_API_KEY";
+	public static final String ENV_OPENCODE_PASSWORD = "OPENCODE_PASSWORD";
+
+	/** The main .env file at the project root: the parent of the webapp root directory. */
+	protected File getServerEnvFile()
+	{
+		return new File(getRoot(), "../.env");
+	}
+
+	protected Properties readServerEnv() throws OpenEditException
+	{
+		File envFile = getServerEnvFile();
+		Properties env = new Properties();
+		if (!envFile.exists())
+		{
+			return env;
+		}
+		try (FileInputStream in = new FileInputStream(envFile))
+		{
+			env.load(in);
+		}
+		catch (Exception e)
+		{
+			throw new OpenEditException("Could not read " + envFile, e);
+		}
+		return env;
+	}
+
+	protected String trimEnvValue(String inValue)
+	{
+		if (inValue == null)
+		{
+			return null;
+		}
+		String trimmed = inValue.trim();
+		return trimmed.isEmpty() ? null : trimmed;
+	}
+
+	/**
+	 * Reads the services keys (Llama, OpenCode) from the main .env file and exposes them as page
+	 * values: llamaKeyId, llamaKeyValue, opencodeKeyId, opencodeKeyValue.
+	 */
+	public void loadServicesKeys(WebPageRequest inReq) throws Exception
+	{
+		Properties env = readServerEnv();
+		inReq.putPageValue("llamakeyvalue", trimEnvValue(env.getProperty(ENV_LLAMA_KEY)));
+		inReq.putPageValue("opencodepasswordvalue", trimEnvValue(env.getProperty(ENV_OPENCODE_PASSWORD)));
+	}
+
+	/**
+	 * Saves the services keys posted by the form back to the main .env file, replacing the
+	 * LLAMA-KEY / OPENCODE-KEY lines (appending them
+	 * when they are not there yet). An empty form field clears its variable.
+	 */
+	public void saveServicesKeys(WebPageRequest inReq) throws Exception
+	{
+		File envFile = getServerEnvFile();
+		// LinkedHashMap so missing keys are appended in a stable order (LLAMA_KEY_VALUE, ...)
+		Map<String, String> values = new LinkedHashMap<String, String>();
+		values.put(ENV_LLAMA_KEY, inReq.getRequestParameter("llamakeyvalue"));
+		values.put(ENV_OPENCODE_PASSWORD, inReq.getRequestParameter("opencodepasswordvalue"));
+
+		Path path = envFile.toPath().toAbsolutePath();
+		List<String> lines = new ArrayList<String>();
+		if (Files.exists(path))
+		{
+			lines.addAll(Files.readAllLines(path, StandardCharsets.UTF_8));
+		}
+
+		// Replace the line of each key we manage; keep everything else untouched
+		for (int i = 0; i < lines.size(); i++)
+		{
+			String line = lines.get(i);
+			int eq = line.indexOf('=');
+			if (eq <= 0)
+			{
+				continue;
+			}
+			String key = line.substring(0, eq).trim();
+			if (values.containsKey(key))
+			{
+				lines.set(i, key + "=" + (values.get(key) == null ? "" : values.get(key)));
+				values.remove(key);
+			}
+		}
+		// Keys that were not in the file get appended
+		for (Map.Entry<String, String> entry : values.entrySet())
+		{
+			lines.add(entry.getKey() + "=" + (entry.getValue() == null ? "" : entry.getValue()));
+		}
+
+		Files.write(path, lines, StandardCharsets.UTF_8);
+		log.info("Saved services keys to " + envFile);
+
+		loadServicesKeys(inReq);
 	}
 
 }
