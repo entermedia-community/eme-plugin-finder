@@ -225,7 +225,8 @@ public class EmployeeChatSkill extends BaseSkill
 		String userid = EmployeeWorkspace.workspaceUserOf(channel);
 		if (isVisitorChat(channel))
 		{
-			EmployeeWorkspace.seedSalesWorkspace(getMediaArchive(), userid);
+			Data profile = getMediaArchive().getCachedData("emeprofile", channel.get("dataid"));
+			EmployeeWorkspace.seedSalesWorkspace(getMediaArchive(), userid, profile == null ? userid : profile.getName());
 		}
 		File folder = EmployeeWorkspace.folderFor(getMediaArchive(), userid);
 
