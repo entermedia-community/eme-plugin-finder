@@ -1266,7 +1266,7 @@ public class MediaAdminModule extends BaseMediaModule
 			Data parentmodule = archive.getData("module", pair.getParentModuleId());
 			if (parentmodule == null)
 			{
-				//log.error("missing parent module");
+				// log.error("missing parent module");
 				throw new OpenEditException("missing parent module" + pair);
 			}
 			if (details.getDetail(pair.getParentModuleId()) == null)
@@ -1383,7 +1383,7 @@ public class MediaAdminModule extends BaseMediaModule
 	// Services keys (Llama, OpenCode), stored in the main .env file at the project root
 	// ---------------------------------------------------------------------------------------------
 
-	public static final String ENV_LLAMA_KEY = "LLAMA_API_KEY";
+	public static final String ENV_LOCAL_LLAMA_API_KEY = "LOCAL_LLAMA_API_KEY";
 	public static final String ENV_OPENCODE_PASSWORD = "OPENCODE_PASSWORD";
 
 	/** The main .env file at the project root: the parent of the webapp root directory. */
@@ -1428,21 +1428,21 @@ public class MediaAdminModule extends BaseMediaModule
 	public void loadServicesKeys(WebPageRequest inReq) throws Exception
 	{
 		Properties env = readServerEnv();
-		inReq.putPageValue("llamakeyvalue", trimEnvValue(env.getProperty(ENV_LLAMA_KEY)));
+		inReq.putPageValue("llamakeyvalue", trimEnvValue(env.getProperty(ENV_LOCAL_LLAMA_API_KEY)));
 		inReq.putPageValue("opencodepasswordvalue", trimEnvValue(env.getProperty(ENV_OPENCODE_PASSWORD)));
 	}
 
 	/**
-	 * Saves the services keys posted by the form back to the main .env file, replacing the
-	 * LLAMA-KEY / OPENCODE-KEY lines (appending them
-	 * when they are not there yet). An empty form field clears its variable.
+	 * Saves the services keys posted by the form back to the main .env file, replacing the LLAMA-KEY /
+	 * OPENCODE-KEY lines (appending them when they are not there yet). An empty form field clears its
+	 * variable.
 	 */
 	public void saveServicesKeys(WebPageRequest inReq) throws Exception
 	{
 		File envFile = getServerEnvFile();
 		// LinkedHashMap so missing keys are appended in a stable order (LLAMA_KEY_VALUE, ...)
 		Map<String, String> values = new LinkedHashMap<String, String>();
-		values.put(ENV_LLAMA_KEY, inReq.getRequestParameter("llamakeyvalue"));
+		values.put(ENV_LOCAL_LLAMA_API_KEY, inReq.getRequestParameter("llamakeyvalue"));
 		values.put(ENV_OPENCODE_PASSWORD, inReq.getRequestParameter("opencodepasswordvalue"));
 
 		Path path = envFile.toPath().toAbsolutePath();
