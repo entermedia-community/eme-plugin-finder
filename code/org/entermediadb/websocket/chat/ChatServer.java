@@ -158,7 +158,7 @@ public class ChatServer
 		JSONObject inMap = new JSONObject(inData.getProperties());
 		// Command
 		Date date = (Date) inData.getValue("date");
-		if (date != null)
+		if (date == null)
 		{
 			date = new Date();
 		}
@@ -180,7 +180,7 @@ public class ChatServer
 		JSONObject inMap = new JSONObject(inData.getProperties().toMap());
 		// Command
 		Date date = (Date) inData.getValue("date");
-		if (date != null)
+		if (date == null)
 		{
 			date = new Date();
 		}

@@ -396,7 +396,13 @@ public class AssistantManager extends BaseAiManager
 		agentmessage.setValue("user", "agent");
 		agentmessage.setValue("replytoid", recentmessage.getId());
 		agentmessage.setValue("channel", chatMessageContext.getChannel().getId());
-		agentmessage.setValue("date", new Date());
+		Date now = new Date();
+		Date replyto = (Date) recentmessage.getValue("date");
+		if (replyto != null && !now.after(replyto))
+		{
+			now = new Date(replyto.getTime() + 1); // Always sort after the message being answered
+		}
+		agentmessage.setValue("date", now);
 		agentmessage.setValue("chatmessagestatus", "processing");
 		return agentmessage;
 	}
