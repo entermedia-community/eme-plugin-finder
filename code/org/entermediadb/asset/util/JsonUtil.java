@@ -151,6 +151,11 @@ public class JsonUtil
 
 		HitTracker hits = inSearcher.cachedSearch(inReq, squery);
 
+		if (hits == null) 
+		{
+			return hits;
+		}
+
 		Map request = inReq.getJsonRequest();
 
 		String hitsperpage = (String) request.get("hitsperpage");
