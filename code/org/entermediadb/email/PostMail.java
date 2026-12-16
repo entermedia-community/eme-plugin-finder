@@ -205,8 +205,14 @@ public class PostMail
 		props.put("mail.smtp.auth", new Boolean(fieldSmtpSecured).toString());
 		if (isSslEnabled())
 		{
+			// Use STARTTLS (upgrade an existing plain connection) only.
+			// Do NOT set mail.smtp.socketFactory.class here: that forces implicit
+			// SSL on the initial socket, which fails against STARTTLS-only SMTP
+			// servers (e.g. smtp.entermediadb.org:587) with WRONG_VERSION_NUMBER,
+			// and the resulting MessagingException was silently swallowed by
+			// SendMailModule, so sendusercode still reported "ok" while no mail
+			// was ever sent.
 			props.put("mail.smtp.starttls.enable", "true");
-			props.put("mail.smtp.socketFactory.class", "javax.net.ssl.SSLSocketFactory");
 		}
 		Session session = null;
 		if (isEnableTls())
