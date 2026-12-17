@@ -1,7 +1,6 @@
 package org.entermediadb.whatsapp;
 
 import java.util.Arrays;
-import java.util.Map;
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 
