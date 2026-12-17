@@ -25,7 +25,7 @@ public class WhatsAppResponse
 		body.put("messaging_product", "whatsapp");
 		body.put("recipient_type", "individual");
 		body.put("to", phoneNumber);
-		body.put("context", context);
+		// body.put("context", context);
 		body.put("type", "text");
 		body.put("text", text);
 
