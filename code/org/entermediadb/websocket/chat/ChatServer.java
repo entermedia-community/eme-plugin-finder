@@ -373,12 +373,13 @@ public class ChatServer
 				public void run()
 				{
 					String channelid = (String) inMap.get("channel");
-
-					for (ChatBroadcastListener listener : fieldChatBroadcastListeners)
+					if (fieldChatBroadcastListeners != null)
 					{
-						// listener.onBroadcast(channel, inData);
+						for (ChatBroadcastListener listener : fieldChatBroadcastListeners)
+						{
+							listener.onBroadcast(channel, inMap);
+						}
 					}
-
 					for (Iterator iterator = connections.iterator(); iterator.hasNext();)
 					{
 						ChatConnection chatConnection = (ChatConnection) iterator.next();
@@ -388,6 +389,7 @@ public class ChatServer
 							manager.updateChatTopicLastChecked(String.valueOf(channelid), connectedUser);
 						}
 					}
+				
 				}
 			});
 

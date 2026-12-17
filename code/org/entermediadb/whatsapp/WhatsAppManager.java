@@ -8,8 +8,13 @@ import java.util.Map;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.util.EntityUtils;
 import org.entermediadb.ai.BaseAiManager;
+import org.entermediadb.ai.ChatMessageContext;
+import org.entermediadb.ai.assistant.AssistantManager;
+import org.entermediadb.asset.MediaArchive;
 import org.entermediadb.websocket.chat.ChatBroadcastListener;
+import org.entermediadb.websocket.chat.ChatManager;
 import org.entermediadb.websocket.chat.ChatServer;
 import org.json.simple.JSONObject;
 import org.openedit.Data;
@@ -27,15 +32,36 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 
 	// to be moved to config later
 
-	// Use a ngrok URL for local development. 
+	// Use a ngrok URL for local development.
 	// ngrok http 8080 --url [[ngrok-free.app]]
 
 	// Shakil's https://66d2-103-58-74-150.ngrok-free.app/mediadb/services/whatsapp/webhook.html
 	// Cristobal https://66d2-103-58-74-150.ngrok-free.app/mediadb/services/whatsapp/webhook.html
 	private String VERIFY_TOKEN = "TEST_LOCAL_TOKEN";
-	private String ACCESS_TOKEN =
-		"EAAMddinMeh4BRqNLiGMMRUZAts9RY07wJC53gdsqVmIEfhWQSiFo9Eh4eJmljC7yBhZBmmA0sbqDpmOzZANmZCpwl95v53yfdZA7zxsIpURov2PeRUMF17FfZCpY5TswCbZBYoAxSRAvj0JC0dYB4ZB7wTbMfIiarLK2ZAxZC6AIiKqxJ3YDb0YACihJcgOLg1zJr1J80S0FpFWEdXcQiE4jMvXVX1B4HLFTTiTL8gCPqZAfd8wvxqd5xbpAP0PcGT4o3VBPuJmvjIwvhx6ou5OGV1zD3SbNAZDZD";
-	private String PHONE_NUMBER_ID = "1104936289378170";
+
+	private static String ACCESS_TOKEN =
+		"EAAMddinMeh4BTQQAZBURlHWtf9aChOBWUMcnI5aTz9abvkdFMZC5mUbYEj8QyMAxE2cbMwcjIKAtm2iSIjBhOlt4BIz2MXFZBHlh7ZBG13oZC4tqh6dVDDRrnOMe7iUXnZAWpycn5pQueo81grw1WUXFW04jMiQEVrlkNvqnbMWkNXxvxjULHZBmblweA9MYCW4hQZDZD";
+	private static String PHONE_NUMBER_ID = "1372560895949694";
+
+	public static String getAccessToken()
+	{
+		return ACCESS_TOKEN;
+	}
+
+	public static void setAccessToken(String inAccessToken)
+	{
+		ACCESS_TOKEN = inAccessToken;
+	}
+
+	public static String getPhoneNumberId()
+	{
+		return PHONE_NUMBER_ID;
+	}
+
+	public static void setPhoneNumberId(String inPhoneNumberId)
+	{
+		PHONE_NUMBER_ID = inPhoneNumberId;
+	}
 
 	public void verifyWebhook(WebPageRequest inReq)
 	{
@@ -79,8 +105,8 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		if (message != null)
 		{
 			String messagetext = message.getMessageText();
-			String senderPhone = normalizePhone(message.getSenderPhone());
-			String projectPhone = normalizePhone(message.getDisplayPhoneNumber());
+			String senderPhone = normalizePhoneDigits(message.getSenderPhone());
+			String projectPhone = normalizePhoneDigits(message.getDisplayPhoneNumber());
 
 			log.info("Received message from " + senderPhone + " to " + projectPhone + ": " + messagetext);
 
@@ -105,166 +131,78 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			{
 				userid = user.getId();
 			}
+			/*
+			 * Data librarycollection = findByPhone("librarycollection", "whatsappphonenumber", projectPhone);
+			 * if (librarycollection == null) { log.warn("Received message for unknown project phone number: " +
+			 * projectPhone); inReq.getResponse().setStatus(404); return; }
+			 */
 
-			Data librarycollection = findByPhone("librarycollection", "whatsappphonenumber", projectPhone);
-			if (librarycollection == null)
+			String chatsearchtype = "emeprofile";
+
+			Data emeprofile = findByPhone(chatsearchtype, "whatsappphonenumber", projectPhone);
+			if (emeprofile == null)
 			{
-				log.warn("Received message for unknown project phone number: " + projectPhone);
+				log.warn("Received message for unknown " + chatsearchtype + " phone number: " + projectPhone);
 				inReq.getResponse().setStatus(404);
 				return;
 			}
 
-			Collection<String> dataids = Arrays.asList(userid, librarycollection.getId());
-			Data channel = getMediaArchive().query("channel").andgroup("dataid", dataids).searchOne();
+			Data channel = getMediaArchive().query("channel").exact("searchtype", chatsearchtype).exact("user", userid).exact("dataid", emeprofile.getId()).searchOne();
 			if (channel == null)
 			{
 				channel = getMediaArchive().getSearcher("channel").createNewData();
-				channel.setValue("dataid", dataids);
-				channel.setValue("searchtype", "librarycollection");
-				channel.setValue("refreshdate", new Date());
+				channel.setValue("dataid", emeprofile.getId());
+				channel.setValue("searchtype", chatsearchtype);
+				channel.setValue("user", userid);
+				channel.setValue("date", new Date());
+				channel.setValue("channeltype", "whatsappchat");
 
-				getMediaArchive().getSearcher("channel").saveData(channel);
 			}
+			channel.setValue("refreshdate", new Date());
+			channel.setValue("startup_scenario", "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm");
+
+			getMediaArchive().getSearcher("channel").saveData(channel);
+
+			//AssistantManager assistantManager = (AssistantManager) getMediaArchive().getBean("assistantManager");
+			//String applicationid = getMediaArchive().getCatalogSettingValue("mediadbappid");
+			//ChatMessageContext context = assistantManager.loadChatContext(applicationid, channel);
 
 			MultiValued whatsappMessage = (MultiValued) getMediaArchive().getSearcher("chatterbox").createNewData();
 			whatsappMessage.setValue("user", userid);
 			whatsappMessage.setValue("channel", channel.getId());
 			whatsappMessage.setValue("date", new Date());
-			whatsappMessage.setValue("dataid", librarycollection.getId());
+			whatsappMessage.setValue("dataid", emeprofile.getId());
 			whatsappMessage.setValue("message", messagetext);
+			whatsappMessage.setValue("messagetype", "system");
+			whatsappMessage.setValue("chatmessagestatus", "received");
+			whatsappMessage.setValue("functionname", "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm");
+			whatsappMessage.setValue("agentcontextvalues", "{\"currentscenario\":\"eme_chatbot_visitor_chat\"}");
 			getMediaArchive().getSearcher("chatterbox").saveData(whatsappMessage);
 
-			ChatServer server = (ChatServer) getMediaArchive().getBean("chatServer");
-			server.broadcastMessage(getMediaArchive().getCatalogId(), whatsappMessage);
-			
-			
-			
-			/*
-			
-			Data senderProfile = getMediaArchive().query("emeprofile").exact("phonenumber", senderPhone).searchOne();
+			// ChatManager chatManager = (ChatManager) getMediaArchive().getBean("chatManager");
 
-			if (senderProfile == null)
-			{
-				senderProfile = getMediaArchive().getSearcher("emeprofile").createNewData();
-				senderProfile.setProperty("phonenumber", senderPhone);
+			getChatServer().broadcastMessage(getMediaArchive().getCatalogId(), whatsappMessage);
+			getMediaArchive().fireSharedMediaEvent("llm.monitorchats");
 
-				Data user = getMediaArchive().getSearcher("user").createNewData();
-				getMediaArchive().getSearcher("user").saveData(user);
+			// Respond to whatsapp
+			// sendMessage(senderPhone, "Hello, we got your message, thank you for sharing.");
 
-				senderProfile.setProperty("owner", user.getId());
-				getMediaArchive().getSearcher("emeprofile").saveData(senderProfile);
-			}
-
-			Data businessProfile = getMediaArchive().query("emeprofile").exact("phonenumber", businessPhone).searchOne();
-
-			if (businessProfile == null)
-			{
-				log.warn("Received message for unknown business phone number: " + message.getDisplayPhoneNumber());
-				inReq.getResponse().setStatus(404);
-				return;
-			}
-
-			Collection<String> profileIds = Arrays.asList(senderProfile.getId(), businessProfile.getId());
-
-			Data channel = getMediaArchive().query("channel").andgroup("dataid", profileIds).searchOne();
-
-			if (channel == null)
-			{
-				channel = getMediaArchive().getSearcher("channel").createNewData();
-				channel.setValue("dataid", profileIds);
-				channel.setValue("searchtype", "emeprofile");
-				channel.setValue("refreshdate", new Date());
-
-				getMediaArchive().getSearcher("channel").saveData(channel);
-			}
-
-			MultiValued whatsappMessage = (MultiValued) getMediaArchive().getSearcher("chatterbox").createNewData();
-			whatsappMessage.setValue("user", senderProfile.get("owner"));
-			whatsappMessage.setValue("channel", channel.getId());
-			whatsappMessage.setValue("date", new Date());
-			whatsappMessage.setValue("message", messagetext);
-			getMediaArchive().getSearcher("chatterbox").saveData(whatsappMessage);
-
-			ChatServer server = (ChatServer) getMediaArchive().getBean("chatServer");
-			server.addChatBroadcastListener(this);
-			server.broadcastMessage(getMediaArchive().getCatalogId(), whatsappMessage);
-
-			// getMediaArchive().fireSharedMediaEvent("llm/monitorchats");
-
-			// log.info("Intercepted message from " + message.getSenderPhone() + ": " +
-			// message.getMessageText());
-
-			// String messageType = message.getMessageType();
-			// if ("interactive".equals(messageType))
-			// {
-			// log.info("Received interactive message, ignoring for now.");
-			// inReq.getResponse().setStatus(200);
-			// return;
-			// }
-
-			// LlmConnection llmconnection = getMediaArchive().getLlmConnection("parse_ride_request");
-			// AgentContext context = (AgentContext) getMediaArchive().getBean(contextbeanname, false);;
-			// context.put("userquery", message.getMessageText());
-
-			// LlmResponse response = llmconnection.callToolsFunction(context, "parse_ride_message");
-
-			// String functionName = response.getFunctionName();
-			// JSONObject functionArgs = response.getFunctionArguments();
-
-			// JSONObject replyBody = null;
-
-			// if (!"request_clarification".equals(functionName))
-			// {
-			// if ("book_ride".equals(functionName))
-			// {
-			// replyBody = WhatsAppResponse.buildTemplateReply(message, "ride_request_preview", functionArgs);
-			// }
-			// else if ("check_status".equals(functionName))
-			// {
-			// // TODO: implement check status
-			// }
-			// }
-			// else
-			// {
-			// String reply = (String) functionArgs.get("clarification_question");
-			// if (reply != null)
-			// {
-			// replyBody = WhatsAppResponse.buildTextReply(message, reply);
-			// }
-			// }
-
-			// if (replyBody == null)
-			// {
-			// log.warn("No reply generated for function: " + functionName);
-			// inReq.getResponse().setStatus(200);
-			// return;
-			// }
-
-			// log.info("Generated reply for function " + functionName + ": " + replyBody.toJSONString());
-
-			// String url = "https://graph.facebook.com/v25.0/" + PHONE_NUMBER_ID + "/messages";
-			// HttpSharedConnection connection = new HttpSharedConnection();
-			// connection.addSharedHeader("Authorization", "Bearer " + ACCESS_TOKEN);
-			// CloseableHttpResponse resp = null;
-
-			// try
-			// {
-			// resp = connection.sharedPostWithJson(url, replyBody);
-			// log.info("Reply sent successfully.");
-			// }
-			// catch (Exception e)
-			// {
-			// log.error("Failed to send reply", e);
-			// }
-			// finally
-			// {
-			// connection.release(resp);
-			// }
-			 */
 		}
 
 		// Meta requires a 200 OK response within seconds, or they will retry sending the payload.
 		inReq.getResponse().setStatus(200);
+	}
+
+	protected ChatServer fieldChatServer;
+
+	public ChatServer getChatServer()
+	{
+		if (fieldChatServer == null)
+		{
+			fieldChatServer = (ChatServer) getMediaArchive().getBean("chatServer");
+			fieldChatServer.addChatBroadcastListener(this);
+		}
+		return fieldChatServer;
 	}
 
 	protected Data findByPhone(String inSearchType, String inField, String inDigits)
@@ -273,6 +211,8 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		{
 			return null;
 		}
+		inDigits = normalizeWhatsAppPhone(inDigits); // Normalize whatsapp phone number to E.164 format
+
 		Searcher searcher = getMediaArchive().getSearcher(inSearchType);
 		Data exacthit = searcher.query().exact(inField, inDigits).searchOne();
 		if (exacthit != null)
@@ -285,48 +225,81 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		for (Iterator iter = hits.iterator(); iter.hasNext();)
 		{
 			Data hit = (Data) iter.next();
-			if (inDigits.equals(normalizePhone(hit.get(inField))))
+			if (inDigits.equals(normalizePhoneDigits(hit.get(inField))))
 			{
 				return searcher.loadData(hit);
 			}
-		} 
+		}
 		return null;
 	}
 
-	protected String normalizePhone(String inPhone)
+	protected String normalizePhoneDigits(String inPhone)
 	{
 		if (inPhone == null)
 		{
 			return null;
 		}
-		return inPhone.replaceAll("[^0-9]", ""); 
+		return inPhone.replaceAll("[^0-9]", "");
+	}
+
+	/**
+	 * Normalizes a WhatsApp webhook phone number (wa_id / from) into standard E.164 format. Handles
+	 * Mexico (+521 -> +52), Argentina (+549 -> +54), and Brazil (+55 9th mobile digit).
+	 *
+	 * @param rawPhone Raw number from WhatsApp webhook (e.g., "5215512345678")
+	 * @return Normalized E.164 phone number (e.g., "+525512345678")
+	 */
+	public static String normalizeWhatsAppPhone(String rawPhone)
+	{
+		if (rawPhone == null || rawPhone.isBlank())
+		{
+			return rawPhone;
+		}
+
+		String digits = rawPhone.replaceAll("\\D", "");
+
+		// Mexico (+52): strip the extra '1' after '52'
+		if (digits.startsWith("521") && digits.length() == 13)
+		{
+			return "52" + digits.substring(3);
+		}
+
+		// Argentina (+54): strip the extra '9' after '54'
+		if (digits.startsWith("549") && digits.length() == 13)
+		{
+			return "54" + digits.substring(3);
+		}
+
+		// Brazil (+55): insert the 9th digit for legacy 12-digit mobile numbers (subscriber digits 6-9)
+		if (digits.startsWith("55") && digits.length() == 12 && digits.charAt(4) >= '6' && digits.charAt(4) <= '9')
+		{
+			return "55" + digits.substring(2, 4) + "9" + digits.substring(4);
+		}
+
+		return digits;
 	}
 
 	@Override
-	public void onBroadcast(Data channel, Data message)
+	public void onBroadcast(Data channel, Map message)
 	{
-		Collection<String> dataIds = channel.getValues("dataid");
 
-		for (String dataId : dataIds)
+		if (!"whatsappchat".equals(channel.get("channeltype")))
 		{
-			String searchType = channel.get("searchtype");
+			return;
+		}
 
-			MultiValued profile = (MultiValued) getMediaArchive().query(searchType).exact("id", dataId).searchOne();
-			if (profile != null)
-			{
-				String phoneNumber = profile.get("phonenumber");
+		if (message.get("messagetype").equals("system"))
+		{
+			return;
+		}
 
-				if (phoneNumber != null)
-				{
-					log.info("Broadcasting message to channel " + channel.getId() + " with phone number " + phoneNumber);
-
-					boolean whatsappEnabled = profile.getBoolean("whatsappenabled");
-					if (whatsappEnabled)
-					{
-						sendMessage(phoneNumber, message.get("message"));
-					}
-				}
-			}
+		String userid = channel.get("user");
+		User user = getMediaArchive().getUser(userid);
+		String phoneNumber = user.get("phonenumber");
+		if (phoneNumber != null)
+		{
+			log.info("Broadcasting message to channel " + channel.getId() + " with phone number " + phoneNumber);
+			sendMessage(phoneNumber, (String) message.get("message"));
 		}
 
 	}
@@ -335,15 +308,27 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	{
 		JSONObject replyBody = WhatsAppResponse.buildTextReply(toPhoneNumber, messageText);
 
-		String url = "https://graph.facebook.com/v25.0/" + PHONE_NUMBER_ID + "/messages";
+		String url = "https://graph.facebook.com/v25.0/" + getPhoneNumberId() + "/messages";
 		HttpSharedConnection httpConnection = new HttpSharedConnection();
-		httpConnection.addSharedHeader("Authorization", "Bearer " + ACCESS_TOKEN);
+		httpConnection.addSharedHeader("Authorization", "Bearer " + getAccessToken());
 		CloseableHttpResponse resp = null;
 
 		try
 		{
 			resp = httpConnection.sharedPostWithJson(url, replyBody);
-			log.info("Reply sent successfully.");
+
+			int statusCode = resp.getStatusLine().getStatusCode();
+			if (statusCode != 200)
+			{
+				log.info("Sendending: " + replyBody);
+				log.info("Sendint to: " + url);
+				log.info("Access Token:" + getAccessToken());
+				log.error("WhatsApp send failed, status " + statusCode + " " + resp.getStatusLine().getReasonPhrase());
+				log.error(EntityUtils.toString(resp.getEntity()));
+				return;
+			}
+
+			log.info("Reply sent successfully to " + toPhoneNumber + ".");
 		}
 		catch (Exception e)
 		{
