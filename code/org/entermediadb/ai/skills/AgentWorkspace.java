@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.entermediadb.asset.MediaArchive;
+import org.entermediadb.asset.modules.BaseMediaModule;
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 import org.openedit.Data;
@@ -18,7 +19,7 @@ import org.openedit.data.Searcher;
 import org.openedit.repository.ContentItem;
 
 /**
- * The folder a employee's OpenCode sessions work in, and the permissions those sessions run with.
+ * A module (bean AgentWorkspace) for the folder a employee's OpenCode sessions work in, and the permissions those sessions run with.
  *
  * Every user has a folder in the home of the user the server runs as (in Docker
  * /home/entermedia/workspaces/[userid]). It is the session folder, so the user's files are in it,
@@ -33,7 +34,7 @@ import org.openedit.repository.ContentItem;
  * OpenCode also loads skills from every parent folder, and a session in a git repository can read
  * all of it. A user's id can never leave the workspaces folder (see requireSafeUserId).
  */
-public class EmployeeWorkspace
+public class AgentWorkspace extends BaseMediaModule
 {
 	/**
 	 * Letters, digits and . _ @ - only, starting with a letter or digit, so an id can never walk out of
@@ -50,7 +51,7 @@ public class EmployeeWorkspace
 	 */
 	public static final String ROOT_ENV = "EME_WORKSPACES_ROOT";
 
-	public static String requireSafeUserId(String inUserId)
+	public String requireSafeUserId(String inUserId)
 	{
 		if (inUserId == null || !SAFE_USER_ID.matcher(inUserId).matches() || inUserId.contains(".."))
 		{
@@ -64,7 +65,7 @@ public class EmployeeWorkspace
 	 * sales bot runs in the sales person's workspace, set in the xconf), otherwise the channel's own
 	 * user.
 	 */
-	public static String workspaceUserOf(Data inChannel)
+	public String workspaceUserOf(Data inChannel)
 	{
 		String workspaceuser = inChannel.get("workspaceuser");
 		if (workspaceuser != null && !workspaceuser.trim().isEmpty())
@@ -75,7 +76,7 @@ public class EmployeeWorkspace
 	}
 
 	/** The folder that holds every user's folder */
-	public static File root()
+	public File root()
 	{
 		String configured = System.getenv(ROOT_ENV);
 		if (configured != null && !configured.trim().isEmpty())
@@ -89,7 +90,7 @@ public class EmployeeWorkspace
 	 * The user's own folder (holds their config and skills). The user id comes from the chat channel,
 	 * never from a request.
 	 */
-	public static File userFolder(String inUserId)
+	public File userFolder(String inUserId)
 	{
 		return new File(root(), requireSafeUserId(inUserId));
 	}
@@ -112,7 +113,7 @@ public class EmployeeWorkspace
 	 * {userid} in it replaced by the user's id (an existing one is never touched, so a changed template
 	 * only reaches new users). This is the folder to give OpenCode as the session's directory.
 	 */
-	public static File folderFor(MediaArchive inArchive, String inUserId)
+	public File folderFor(MediaArchive inArchive, String inUserId)
 	{
 		File user = userFolder(inUserId);
 		if (!user.isDirectory() && !user.mkdirs() && !user.isDirectory())
@@ -185,7 +186,7 @@ public class EmployeeWorkspace
 	 * 
 	 * @return [keyId, privateKey] as base64url strings
 	 */
-	protected static String[] generateEdKeyPair()
+	protected String[] generateEdKeyPair()
 	{
 		try
 		{
@@ -215,7 +216,7 @@ public class EmployeeWorkspace
 	 * The text of the user config template, or a bare starter when there is no template (or no archive
 	 * to find it with)
 	 */
-	protected static String userConfigTemplate(MediaArchive inArchive)
+	protected String userConfigTemplate(MediaArchive inArchive)
 	{
 		if (inArchive == null)
 		{
@@ -246,7 +247,7 @@ public class EmployeeWorkspace
 	 * AGENTS.md, headed by the name of their sales profile, telling the bot it has no skill yet. Does
 	 * nothing once the workspace exists. Call it before folderFor, which creates the workspace.
 	 */
-	public static void seedSalesWorkspace(MediaArchive inArchive, String inUserId, String inProfileName)
+	public void seedSalesWorkspace(MediaArchive inArchive, String inUserId, String inProfileName)
 	{
 		File user = userFolder(inUserId);
 		if (user.exists() || sourceSkills(inArchive, inUserId) != null)
@@ -270,7 +271,7 @@ public class EmployeeWorkspace
 	}
 
 	/** The ids of the skills in the user's workspace, without the shared ones */
-	public static Set<String> workspaceSkills(String inUserId)
+	public Set<String> workspaceSkills(String inUserId)
 	{
 		return skillIds(new File(userFolder(inUserId), ".agents/skills"));
 	}
@@ -280,7 +281,7 @@ public class EmployeeWorkspace
 	 * (webapp/site/eChristopher/skills). A user with such a folder gets exactly those skills. The
 	 * shared skills are not offered to them (see skillsFor).
 	 */
-	protected static File sourceSkills(MediaArchive inArchive, String inUserId)
+	protected File sourceSkills(MediaArchive inArchive, String inUserId)
 	{
 		ContentItem source = inArchive.getPageManager().getRepository().get("/site/" + requireSafeUserId(inUserId) + "/skills");
 		File folder = source == null ? null : new File(source.getAbsolutePath());
@@ -293,7 +294,7 @@ public class EmployeeWorkspace
 	 * outside its folder. A file is copied only when it differs; nothing is deleted from the workspace,
 	 * remove a retired skill there by hand.
 	 */
-	protected static void syncSkills(MediaArchive inArchive, String inUserId, File inUserFolder)
+	protected void syncSkills(MediaArchive inArchive, String inUserId, File inUserFolder)
 	{
 		File source = sourceSkills(inArchive, inUserId);
 		if (source == null)
@@ -307,7 +308,7 @@ public class EmployeeWorkspace
 	 * Copies /site/[userid]/AGENTS.md, the instructions OpenCode reads in every session, into the
 	 * user's folder
 	 */
-	protected static void syncInstructions(MediaArchive inArchive, String inUserId, File inUserFolder)
+	protected void syncInstructions(MediaArchive inArchive, String inUserId, File inUserFolder)
 	{
 		ContentItem source = inArchive.getPageManager().getRepository().get("/site/" + requireSafeUserId(inUserId) + "/AGENTS.md");
 		if (source == null || !source.exists())
@@ -324,7 +325,7 @@ public class EmployeeWorkspace
 		}
 	}
 
-	protected static void copyChanged(File inFrom, File inTo)
+	protected void copyChanged(File inFrom, File inTo)
 	{
 		File[] children = inFrom.listFiles();
 		if (children == null)
@@ -354,7 +355,7 @@ public class EmployeeWorkspace
 	}
 
 	/** The ids of the skills in a folder of skills, empty when there is none */
-	protected static Set<String> skillIds(File inSkillsFolder)
+	protected Set<String> skillIds(File inSkillsFolder)
 	{
 		Set<String> ids = new LinkedHashSet<String>();
 		File[] children = inSkillsFolder == null ? null : inSkillsFolder.listFiles();
@@ -372,7 +373,7 @@ public class EmployeeWorkspace
 	}
 
 	/** The shared skills every user gets (webapp/system/workspaces/skills) and the user's own, by id */
-	public static Set<String> skillsFor(MediaArchive inArchive, String inUserId)
+	public Set<String> skillsFor(MediaArchive inArchive, String inUserId)
 	{
 		Set<String> ids = new LinkedHashSet<String>();
 		if (sourceSkills(inArchive, inUserId) != null)
@@ -397,7 +398,7 @@ public class EmployeeWorkspace
 	 * approval.
 	 */
 	@SuppressWarnings("unchecked")
-	public static JSONArray permissions(MediaArchive inArchive, String inUserId)
+	public JSONArray permissions(MediaArchive inArchive, String inUserId)
 	{
 		JSONArray rules = new JSONArray();
 		rules.add(rule("*", "*", "allow"));
@@ -420,7 +421,7 @@ public class EmployeeWorkspace
 	}
 
 	@SuppressWarnings("unchecked")
-	protected static JSONObject rule(String inAction, String inResource, String inEffect)
+	protected JSONObject rule(String inAction, String inResource, String inEffect)
 	{
 		JSONObject rule = new JSONObject();
 		rule.put("action", inAction);

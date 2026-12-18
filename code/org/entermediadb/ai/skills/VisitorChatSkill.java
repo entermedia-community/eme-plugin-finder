@@ -23,20 +23,20 @@ import org.openedit.MultiValued;
  * as one chat message that builds up while it happens.
  *
  * Each chat channel has its own OpenCode session, found by the channel's opencodesessionid and created
- * on the first message in the user's workspace folder (see EmployeeWorkspace). Starting a new chat session
+ * on the first message in the user's workspace folder (see AgentWorkspace). Starting a new chat session
  * in the app makes a new channel, so it gets a new OpenCode session.
  *
  * The reply is a single chatterbox message. Its text, the tools OpenCode uses and any error are collected
- * in a EmployeeTurnMessage, and every change goes to the clients as a messageappend or messagereplace patch
+ * in a VisitorQuillMessage, and every change goes to the clients as a messageappend or messagereplace patch
  * of that same message. The skill sleeps on the session's event queue, so it wakes only when OpenCode
  * says something (there is no polling), gathers events that arrive together, and sends one patch. When the
  * turn ends the finished message is saved and sent whole through the normal status update. Errors are
  * shown in the message, not hidden. The response names this step as the next one, so the following
  * message in the chat comes back here.
  */
-public class EmployeeChatSkill extends BaseSkill
+public class VisitorChatSkill extends BaseSkill
 {
-	private static final Log log = LogFactory.getLog(EmployeeChatSkill.class);
+	private static final Log log = LogFactory.getLog(VisitorChatSkill.class);
 
 	protected static final long TURN_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(20);
 	/** After an event, how long to gather others that arrive with it before sending a patch */
@@ -48,6 +48,7 @@ public class EmployeeChatSkill extends BaseSkill
 
 	/** "scenario.step", so running it also switches the chat to that scenario */
 	protected static final String REQUEST_MEETING_FUNCTION = "eme_chatbot_request_meeting.eme_chatbot_request_meeting_confirm";
+	protected static final String WHATSAPP_CHANNEL_TYPE = "whatsappchat";
 	protected static final String VISITOR_CHAT_FUNCTION = "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm";
 
 	@Override
@@ -69,7 +70,19 @@ public class EmployeeChatSkill extends BaseSkill
 			return;
 		}
 
-		EmployeeTurnMessage turn = new EmployeeTurnMessage();
+		// WhatsApp gets plain text with WhatsApp's own formatting; the web chat gets Quill ops
+		boolean whatsapp = isWhatsAppChat(messageContext.getChannel());
+		VisitorMessage turn;
+		if (whatsapp)
+		{
+			VisitorWhatsAppMessage whatsappTurn = new VisitorWhatsAppMessage();
+			whatsappTurn.setParser((WhatsAppMessageParser) getMediaArchive().getBean("whatsAppMessageParser"));
+			turn = whatsappTurn;
+		}
+		else
+		{
+			turn = new VisitorQuillMessage();
+		}
 		turn.setShowTools(!isVisitorChat(messageContext.getChannel()));
 		try
 		{
@@ -87,8 +100,19 @@ public class EmployeeChatSkill extends BaseSkill
 			turn.fail("OpenCode could not run this: " + e.getMessage());
 		}
 
+		if (whatsapp)
+		{
+			String text = ((VisitorWhatsAppMessage) turn).text();
+			if (text.isEmpty())
+			{
+				text = "OpenCode finished without saying anything.";
+			}
+			reply(inContext, text, text, turn.getStatus());
+			return;
+		}
+
 		boolean requestMeeting = turn.isMeetingRequested() && "done".equals(turn.getStatus()) && isVisitorChat(messageContext.getChannel());
-		JSONArray ops = turn.ops();
+		JSONArray ops = ((VisitorQuillMessage) turn).ops();
 		String plain = turn.plainText();
 		if (ops.isEmpty())
 		{
@@ -106,7 +130,7 @@ public class EmployeeChatSkill extends BaseSkill
 	}
 
 	/** Runs the prompt in the channel's session, sending the message's changes as they happen, until the turn ends */
-	protected void streamTurn(ChatMessageContext inContext, MultiValued inAgentMessage, String inPrompt, EmployeeTurnMessage inTurn) throws InterruptedException
+	protected void streamTurn(ChatMessageContext inContext, MultiValued inAgentMessage, String inPrompt, VisitorMessage inTurn) throws InterruptedException
 	{
 		AgentJobManager manager = (AgentJobManager) getMediaArchive().getBean("agentJobManager");
 		OpenCodeClient client = manager.getOpenCodeClient();
@@ -157,15 +181,16 @@ public class EmployeeChatSkill extends BaseSkill
 					}
 				}
 
-				JSONObject patch = inTurn.nextPatch();
+				// WhatsApp can't edit a sent message, so only the web chat gets patches while the turn runs
+				JSONObject patch = inTurn instanceof VisitorQuillMessage ? ((VisitorQuillMessage) inTurn).nextPatch() : null;
 				if (patch != null)
 				{
 					manager.broadcastMessagePatch(inAgentMessage, (String) patch.get("command"), (JSONArray) patch.get("ops"), ((Integer) patch.get("seq")).intValue(),
 							(String) patch.get("status"));
 				}
-				if (!inTurn.isFinished() && System.currentTimeMillis() - lastSave >= SAVE_EVERY_MS)
+				if (inTurn instanceof VisitorQuillMessage && !inTurn.isFinished() && System.currentTimeMillis() - lastSave >= SAVE_EVERY_MS)
 				{
-					saveProgress(inAgentMessage, inTurn);
+					saveProgress(inAgentMessage, (VisitorQuillMessage) inTurn);
 					lastSave = System.currentTimeMillis();
 				}
 			}
@@ -177,7 +202,7 @@ public class EmployeeChatSkill extends BaseSkill
 	}
 
 	/** Feeds one event to the message; a permission request is refused, since nobody is there to approve it */
-	protected void handle(OpenCodeClient inClient, String inSessionId, EmployeeTurnMessage inTurn, JSONObject inEvent)
+	protected void handle(OpenCodeClient inClient, String inSessionId, VisitorMessage inTurn, JSONObject inEvent)
 	{
 		String type = (String) inEvent.get("type");
 		if (OpenCodeClient.SUPERSEDED.equals(type))
@@ -203,7 +228,7 @@ public class EmployeeChatSkill extends BaseSkill
 	}
 
 	/** Saves what the message looks like so far, so a client that loads the chat mid-turn sees it */
-	protected void saveProgress(MultiValued inAgentMessage, EmployeeTurnMessage inTurn)
+	protected void saveProgress(MultiValued inAgentMessage, VisitorQuillMessage inTurn)
 	{
 		JSONObject message = new JSONObject();
 		message.put("ops", inTurn.ops());
@@ -215,20 +240,27 @@ public class EmployeeChatSkill extends BaseSkill
 	/** A chat on the public site, where the user is not logged in */
 	protected boolean isVisitorChat(Data inChannel)
 	{
-		return ChatModule.PUBLIC_CHANNEL_TYPE.equals(inChannel.get("channeltype"));
+		return ChatModule.PUBLIC_CHANNEL_TYPE.equals(inChannel.get("channeltype")) || isWhatsAppChat(inChannel);
+	}
+
+	/** A chat with someone on WhatsApp, whose replies are sent as plain text */
+	protected boolean isWhatsAppChat(Data inChannel)
+	{
+		return WHATSAPP_CHANNEL_TYPE.equals(inChannel.get("channeltype"));
 	}
 
 	/** The channel's OpenCode session, started in the user's workspace if it has none yet (or OpenCode has lost it) */
 	protected String findOrCreateSession(OpenCodeClient inClient, ChatMessageContext inContext, String inPrompt)
 	{
 		Data channel = inContext.getChannel();
-		String userid = EmployeeWorkspace.workspaceUserOf(channel);
+		AgentWorkspace workspace = (AgentWorkspace) getMediaArchive().getBean("AgentWorkspace");
+		String userid = workspace.workspaceUserOf(channel);
 		if (isVisitorChat(channel))
 		{
 			Data profile = getMediaArchive().getCachedData("emeprofile", channel.get("dataid"));
-			EmployeeWorkspace.seedSalesWorkspace(getMediaArchive(), userid, profile == null ? userid : profile.getName());
+			workspace.seedSalesWorkspace(getMediaArchive(), userid, profile == null ? userid : profile.getName());
 		}
-		File folder = EmployeeWorkspace.folderFor(getMediaArchive(), userid);
+		File folder = workspace.folderFor(getMediaArchive(), userid);
 
 		// A session is only reused when it works in the user's session folder. One saved from before the folders
 		// moved (or started anywhere else) could still reach what it should not, so it is replaced.
@@ -244,15 +276,15 @@ public class EmployeeChatSkill extends BaseSkill
 		}
 
 		String title = inPrompt.length() > 200 ? inPrompt.substring(0, 200) : inPrompt;
-		JSONArray permissions = EmployeeWorkspace.permissions(getMediaArchive(), userid);
+		JSONArray permissions = workspace.permissions(getMediaArchive(), userid);
 		if (isVisitorChat(channel))
 		{
-			permissions.add(EmployeeWorkspace.rule("edit", "*", "deny")); // anyone can open a visitor chat, so it changes no files
+			permissions.add(workspace.rule("edit", "*", "deny")); // anyone can open a visitor chat, so it changes no files
 			// Only the sales bot's own skills, not the ones shared with employees
-			permissions.add(EmployeeWorkspace.rule("skill", "*", "deny"));
-			for (String skill : EmployeeWorkspace.workspaceSkills(userid))
+			permissions.add(workspace.rule("skill", "*", "deny"));
+			for (String skill : workspace.workspaceSkills(userid))
 			{
-				permissions.add(EmployeeWorkspace.rule("skill", skill, "allow"));
+				permissions.add(workspace.rule("skill", skill, "allow"));
 			}
 		}
 		JSONObject session = inClient.createSession(title, folder.getAbsolutePath(), permissions);
@@ -288,9 +320,19 @@ public class EmployeeChatSkill extends BaseSkill
 	{
 		JSONObject message = new JSONObject();
 		message.put("ops", inOps);
+		reply(inContext, message.toJSONString(), inPlainText, inStatus, inNextFunction);
+	}
 
+	/** The reply as plain text, for a channel that does not use Quill, such as WhatsApp */
+	protected void reply(AgentContext inContext, String inText, String inPlainText, String inStatus)
+	{
+		reply(inContext, inText, inPlainText, inStatus, inContext.getCurrentAgentJobStep().getEnabledId());
+	}
+
+	protected void reply(AgentContext inContext, String inMessage, String inPlainText, String inStatus, String inNextFunction)
+	{
 		BasicLlmResponse response = new BasicLlmResponse();
-		response.setMessage(message.toJSONString());
+		response.setMessage(inMessage);
 		response.setMessagePlain(inPlainText);
 		response.setNextAutomationStep(inNextFunction);
 		inContext.setLastResponse(response);

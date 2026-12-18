@@ -125,7 +125,7 @@ public class EmeChatbotSendMeetingRequestSkill extends BaseSkill
 			{
 				return "no valid meetingemail: " + visitoremail;
 			}
-			String salesperson = EmployeeWorkspace.workspaceUserOf(inContext.getChannel());
+			String salesperson = ((AgentWorkspace) archive.getBean("AgentWorkspace")).workspaceUserOf(inContext.getChannel());
 			vendor = archive.getCachedData("emeprofile", salesperson);
 			if (vendor == null)
 			{

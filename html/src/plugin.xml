@@ -3227,6 +3227,14 @@
 		</property>
 	</bean>
 
+	<bean id="AgentWorkspace" class="org.entermediadb.ai.skills.AgentWorkspace">
+		<property name="moduleManager">
+			<ref bean="moduleManager" />
+		</property>
+	</bean>
+
+	<bean id="whatsAppMessageParser" class="org.entermediadb.ai.skills.WhatsAppMessageParser" />
+
 	<bean id="WhatsAppModule" class="org.entermediadb.whatsapp.WhatsAppModule">
 		<property name="moduleManager">
 			<ref bean="moduleManager" />
@@ -3679,7 +3687,7 @@
 
 
 	<bean id="employeeChatSkill"
-		class="org.entermediadb.ai.skills.EmployeeChatSkill" scope="prototype">
+		class="org.entermediadb.ai.skills.VisitorChatSkill" scope="prototype">
 		<property name="moduleManager">
 			<ref bean="moduleManager" />
 		</property>

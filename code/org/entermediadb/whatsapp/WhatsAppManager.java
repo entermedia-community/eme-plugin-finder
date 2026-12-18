@@ -1,7 +1,5 @@
 package org.entermediadb.whatsapp;
 
-import java.util.Arrays;
-import java.util.Collection;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.Map;
@@ -10,11 +8,8 @@ import org.apache.commons.logging.LogFactory;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.util.EntityUtils;
 import org.entermediadb.ai.BaseAiManager;
-import org.entermediadb.ai.ChatMessageContext;
-import org.entermediadb.ai.assistant.AssistantManager;
-import org.entermediadb.asset.MediaArchive;
+import org.entermediadb.ai.skills.WhatsAppMessageParser;
 import org.entermediadb.websocket.chat.ChatBroadcastListener;
-import org.entermediadb.websocket.chat.ChatManager;
 import org.entermediadb.websocket.chat.ChatServer;
 import org.json.simple.JSONObject;
 import org.openedit.Data;
@@ -163,9 +158,10 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 
 			getMediaArchive().getSearcher("channel").saveData(channel);
 
-			//AssistantManager assistantManager = (AssistantManager) getMediaArchive().getBean("assistantManager");
-			//String applicationid = getMediaArchive().getCatalogSettingValue("mediadbappid");
-			//ChatMessageContext context = assistantManager.loadChatContext(applicationid, channel);
+			// AssistantManager assistantManager = (AssistantManager)
+			// getMediaArchive().getBean("assistantManager");
+			// String applicationid = getMediaArchive().getCatalogSettingValue("mediadbappid");
+			// ChatMessageContext context = assistantManager.loadChatContext(applicationid, channel);
 
 			MultiValued whatsappMessage = (MultiValued) getMediaArchive().getSearcher("chatterbox").createNewData();
 			whatsappMessage.setValue("user", userid);
@@ -191,6 +187,11 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 
 		// Meta requires a 200 OK response within seconds, or they will retry sending the payload.
 		inReq.getResponse().setStatus(200);
+	}
+
+	public WhatsAppMessageParser getMessageParser()
+	{
+		return (WhatsAppMessageParser) getMediaArchive().getBean("whatsAppMessageParser");
 	}
 
 	protected ChatServer fieldChatServer;
@@ -293,13 +294,18 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			return;
 		}
 
+		if (message.get("command") != null)
+		{
+			return; // a live patch of a message still being written; WhatsApp gets the finished one
+		}
+
 		String userid = channel.get("user");
 		User user = getMediaArchive().getUser(userid);
 		String phoneNumber = user.get("phonenumber");
 		if (phoneNumber != null)
 		{
 			log.info("Broadcasting message to channel " + channel.getId() + " with phone number " + phoneNumber);
-			sendMessage(phoneNumber, (String) message.get("message"));
+			sendMessage(phoneNumber, getMessageParser().parse((String) message.get("message")));
 		}
 
 	}

@@ -27,7 +27,7 @@ import java.util.Map;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.entermediadb.ai.AgentContext;
-import org.entermediadb.ai.skills.EmployeeWorkspace;
+import org.entermediadb.ai.skills.AgentWorkspace;
 import org.entermediadb.asset.Asset;
 import org.entermediadb.asset.MediaArchive;
 import org.entermediadb.asset.modules.BaseMediaModule;
@@ -539,7 +539,7 @@ public class ChatModule extends BaseMediaModule
 		{
 			throw new IllegalArgumentException("The sales profile " + profileid + " has no owner to run the chat as");
 		}
-		EmployeeWorkspace.requireSafeUserId(owner);
+		((AgentWorkspace) getMediaArchive(inReq).getBean("AgentWorkspace")).requireSafeUserId(owner);
 		return profile;
 	}
 
