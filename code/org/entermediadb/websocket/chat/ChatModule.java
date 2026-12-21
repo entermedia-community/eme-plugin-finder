@@ -522,7 +522,7 @@ public class ChatModule extends BaseMediaModule
 	 * The sales emeprofile a public visitor asked for with the {@code profile} parameter, or null when
 	 * they did not ask for one (a chat that already exists, or a form posted to it, does not repeat
 	 * it). Its id must be in the comma separated {@code publicprofiles} property of the xconf: the
-	 * profile's owner is the user whose workspace the chat runs in, so an unlisted profile must never
+	 * profile's id names the workspace the chat runs in, so an unlisted profile must never
 	 * be reachable.
 	 */
 	protected Data requestedPublicProfile(WebPageRequest inReq)
@@ -539,7 +539,7 @@ public class ChatModule extends BaseMediaModule
 		{
 			throw new IllegalArgumentException("The sales profile " + profileid + " has no owner to run the chat as");
 		}
-		((AgentWorkspace) getMediaArchive(inReq).getBean("AgentWorkspace")).requireSafeUserId(owner);
+		((AgentWorkspace) getMediaArchive(inReq).getBean("AgentWorkspace")).requireSafeUserId(profile.getId());
 		return profile;
 	}
 
@@ -727,8 +727,9 @@ public class ChatModule extends BaseMediaModule
 		currentchannel.setValue("channeltype", channeltype);
 		if (PUBLIC_CHANNEL_TYPE.equals(channeltype))
 		{
-			// The chat runs in the workspace of the chosen profile's owner, never one a visitor typed
-			currentchannel.setValue("workspaceuser", publicprofile.get("owner"));
+			// The chat runs in the workspace named by the chosen profile's id (its skills are in
+			// /site/[profileid]/skills), never one a visitor typed
+			currentchannel.setValue("workspaceuser", publicprofile.getId());
 		}
 
 		Calendar now = Calendar.getInstance();
