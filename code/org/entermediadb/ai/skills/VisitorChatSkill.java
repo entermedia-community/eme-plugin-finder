@@ -44,7 +44,9 @@ public class VisitorChatSkill extends BaseSkill
 	/** How often the message is saved while it builds up, so a reload shows roughly what was on screen */
 	protected static final long SAVE_EVERY_MS = 3000;
 	/** The longest quiet wait before looking at the clock again; nothing else wakes the thread while OpenCode is silent */
-	protected static final long QUIET_WAIT_MS = TimeUnit.MINUTES.toMillis(1);
+	protected static final long QUIET_WAIT_MS = TimeUnit.SECONDS.toMillis(10);
+	/** After this long without an event, ask OpenCode directly whether the turn is already over (its end event may have been missed) */
+	protected static final long QUIET_CHECK_MS = TimeUnit.SECONDS.toMillis(10);
 
 	/** "scenario.step", so running it also switches the chat to that scenario */
 	protected static final String REQUEST_MEETING_FUNCTION = "eme_chatbot_request_meeting.eme_chatbot_request_meeting_confirm";
@@ -150,6 +152,7 @@ public class VisitorChatSkill extends BaseSkill
 
 			long deadline = System.currentTimeMillis() + TURN_TIMEOUT_MS;
 			long lastSave = System.currentTimeMillis();
+			long lastEvent = System.currentTimeMillis();
 			while (!inTurn.isFinished())
 			{
 				long remaining = deadline - System.currentTimeMillis();
@@ -163,8 +166,17 @@ public class VisitorChatSkill extends BaseSkill
 					JSONObject event = queue.poll(Math.min(remaining, QUIET_WAIT_MS), TimeUnit.MILLISECONDS);
 					if (event == null)
 					{
-						continue; // quiet: look at the deadline and wait again
+						// Quiet. The end event can be lost (event stream reconnecting), so check OpenCode itself
+						if (System.currentTimeMillis() - lastEvent >= QUIET_CHECK_MS && client.isSessionIdle(sessionid))
+						{
+							String reply = OpenCodeStatusSkill.extractLastAssistantText(client.getMessages(sessionid));
+							log.warn("Employee Chat: OpenCode session " + sessionid + " is idle but its end event never arrived (event stream ready: "
+									+ client.isEventStreamReady() + "); finishing the reply from the session's messages");
+							inTurn.recover(reply);
+						}
+						continue; // look at the deadline and wait again
 					}
+					lastEvent = System.currentTimeMillis();
 					handle(client, sessionid, inTurn, event);
 
 					// Others usually arrive in the same moment (text comes in bursts), so send them together

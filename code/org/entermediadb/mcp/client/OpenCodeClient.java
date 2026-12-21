@@ -774,6 +774,49 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
+     * Asks OpenCode directly (not through the event stream) whether the session is idle: the v2 message
+     * list leads with an {@code idle} marker entry when nothing is running. Used to catch a turn whose
+     * end event never reached the event stream. Returns false when unsure.
+     */
+    public boolean isSessionIdle(String inSessionId)
+    {
+        CloseableHttpResponse response = null;
+        try
+        {
+            response = getConnection().sharedGet(getServerUrl() + "/api/session/" + inSessionId + "/message");
+            Object parsed = request(response);
+            if (parsed instanceof JSONObject)
+            {
+                parsed = ((JSONObject) parsed).get("data");
+            }
+            if (parsed instanceof JSONArray && !((JSONArray) parsed).isEmpty())
+            {
+                JSONObject first = asObject(((JSONArray) parsed).get(0));
+                return first != null && "idle".equals(stringOf(first.get("type")));
+            }
+            return false;
+        }
+        catch (Exception e)
+        {
+            log.warn("Could not check whether OpenCode session " + inSessionId + " is idle: " + e.getMessage());
+            return false;
+        }
+        finally
+        {
+            getConnection().release(response);
+        }
+    }
+
+    /** True when the SSE event stream is connected right now */
+    public boolean isEventStreamReady()
+    {
+        synchronized (fieldRecentEvents)
+        {
+            return fieldEventStreamReady;
+        }
+    }
+
+    /**
      * Body for the v2 prompt endpoint: a plain text payload (v1's {@code parts} array is gone).
      */
     protected JSONObject promptBody(String inText)

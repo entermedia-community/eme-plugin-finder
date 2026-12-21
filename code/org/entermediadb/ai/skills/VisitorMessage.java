@@ -149,6 +149,35 @@ public abstract class VisitorMessage
 		}
 	}
 
+	/**
+	 * Ends the message with the reply read back from OpenCode, for a turn whose end event never arrived.
+	 * Only fills in the text when no reply text came through the events.
+	 */
+	public void recover(String inReplyText)
+	{
+		if (fieldFinished)
+		{
+			return;
+		}
+		boolean hasText = false;
+		for (Segment segment : fieldSegments)
+		{
+			if ("text".equals(segment.kind) && segment.text.length() > 0)
+			{
+				hasText = true;
+			}
+		}
+		if (!hasText && inReplyText != null && !inReplyText.isEmpty())
+		{
+			Segment text = new Segment();
+			text.kind = "text";
+			text.text.append(inReplyText);
+			fieldSegments.add(text);
+		}
+		fieldTurnStarted = true;
+		finish("succeeded", null);
+	}
+
 	/** Adds a muted line of its own, such as why a tool was refused */
 	public void note(String inText)
 	{
