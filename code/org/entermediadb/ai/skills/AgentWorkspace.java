@@ -19,7 +19,8 @@ import org.openedit.data.Searcher;
 import org.openedit.repository.ContentItem;
 
 /**
- * A module (bean AgentWorkspace) for the folder a employee's OpenCode sessions work in, and the permissions those sessions run with.
+ * A module (bean AgentWorkspace) for the folder a employee's OpenCode sessions work in, and the
+ * permissions those sessions run with.
  *
  * Every user has a folder in the home of the user the server runs as (in Docker
  * /home/entermedia/workspaces/[userid]). It is the session folder, so the user's files are in it,
@@ -240,7 +241,7 @@ public class AgentWorkspace extends BaseMediaModule
 
 	/** The body of the AGENTS.md of a sales workspace that has no skills yet */
 	protected static final String NO_SKILL_INSTRUCTIONS =
-		"No skill created yet, reply to all chat stating that until a skill is created, the bot cannot answer questions. The skill must be created in the project, in /site/[userid]/skills, and then the workspace will get it automatically.";
+		"No skill created yet, reply to all chat stating that until a skill is created, the bot cannot answer questions. The skill must be created in the project, in /site/[profile_id]/skills, and then the workspace will get it automatically.";
 
 	/**
 	 * Starts the workspace of a sales bot user that has no skills folder in the project with only an
@@ -277,7 +278,7 @@ public class AgentWorkspace extends BaseMediaModule
 	}
 
 	/**
-	 * The folder a user's skills are kept in inside the project: /site/[userid]/skills
+	 * The folder a user's skills are kept in inside the project: /site/[profile_id]/skills
 	 * (webapp/site/eChristopher/skills). A user with such a folder gets exactly those skills. The
 	 * shared skills are not offered to them (see skillsFor).
 	 */
