@@ -25,6 +25,8 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 {
 	private static final Log log = LogFactory.getLog(WhatsAppManager.class);
 
+	protected HttpSharedConnection fieldConnection;
+
 	// to be moved to config later
 
 	// Use a ngrok URL for local development.
@@ -32,21 +34,19 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 
 	// Shakil's https://66d2-103-58-74-150.ngrok-free.app/mediadb/services/whatsapp/webhook.html
 	// Cristobal https://66d2-103-58-74-150.ngrok-free.app/mediadb/services/whatsapp/webhook.html
-	private String VERIFY_TOKEN = "TEST_LOCAL_TOKEN";
-
-	private static String ACCESS_TOKEN =
-		"EAAMddinMeh4BTQQAZBURlHWtf9aChOBWUMcnI5aTz9abvkdFMZC5mUbYEj8QyMAxE2cbMwcjIKAtm2iSIjBhOlt4BIz2MXFZBHlh7ZBG13oZC4tqh6dVDDRrnOMe7iUXnZAWpycn5pQueo81grw1WUXFW04jMiQEVrlkNvqnbMWkNXxvxjULHZBmblweA9MYCW4hQZDZD";
+	
 	private static String PHONE_NUMBER_ID = "1372560895949694";
 
-	public static String getAccessToken()
+	public String getAccessToken()
 	{
-		return ACCESS_TOKEN;
+		return getServerData().get("accesstoken");
 	}
 
-	public static void setAccessToken(String inAccessToken)
+	public String getVerifyToken()
 	{
-		ACCESS_TOKEN = inAccessToken;
+		return getServerData().get("verifytoken");
 	}
+	
 
 	public static String getPhoneNumberId()
 	{
@@ -58,13 +58,21 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		PHONE_NUMBER_ID = inPhoneNumberId;
 	}
 
+
+	public Data getServerData()
+	{
+		Data server = getMediaArchive().getCachedData("aiserver", "metagraph");
+		return server;
+	}
+
+
 	public void verifyWebhook(WebPageRequest inReq)
 	{
 		String mode = inReq.getRequestParameter("hub.mode");
 		String token = inReq.getRequestParameter("hub.verify_token");
 		String challenge = inReq.getRequestParameter("hub.challenge");
 
-		if ("subscribe".equals(mode) && VERIFY_TOKEN.equals(token))
+		if ("subscribe".equals(mode) && getVerifyToken().equals(token))
 		{
 			log.info("Webhook verified successfully.");
 			inReq.getResponse().setStatus(200);
@@ -178,7 +186,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			// ChatManager chatManager = (ChatManager) getMediaArchive().getBean("chatManager");
 
 			getChatServer().broadcastMessage(getMediaArchive().getCatalogId(), whatsappMessage);
-			getMediaArchive().fireSharedMediaEvent("llm.monitorchats");
+			getMediaArchive().fireSharedMediaEvent("llm/monitorchats");
 
 			// Respond to whatsapp
 			// sendMessage(senderPhone, "Hello, we got your message, thank you for sharing.");
@@ -315,13 +323,12 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		JSONObject replyBody = WhatsAppResponse.buildTextReply(toPhoneNumber, messageText);
 
 		String url = "https://graph.facebook.com/v25.0/" + getPhoneNumberId() + "/messages";
-		HttpSharedConnection httpConnection = new HttpSharedConnection();
-		httpConnection.addSharedHeader("Authorization", "Bearer " + getAccessToken());
+
 		CloseableHttpResponse resp = null;
 
 		try
 		{
-			resp = httpConnection.sharedPostWithJson(url, replyBody);
+			resp = getConnection().sharedPostWithJson(url, replyBody);
 
 			int statusCode = resp.getStatusLine().getStatusCode();
 			if (statusCode != 200)
@@ -342,7 +349,17 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		}
 		finally
 		{
-			httpConnection.release(resp);
+			getConnection().release(resp);
 		}
+	}
+
+	protected HttpSharedConnection getConnection()
+	{
+		if (fieldConnection == null)
+		{
+			fieldConnection = new HttpSharedConnection();
+			fieldConnection.addSharedHeader("Authorization", "Bearer " + getAccessToken());
+		}
+		return fieldConnection;
 	}
 }
