@@ -34,7 +34,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 
 	// Shakil's https://66d2-103-58-74-150.ngrok-free.app/mediadb/services/whatsapp/webhook.html
 	// Cristobal https://66d2-103-58-74-150.ngrok-free.app/mediadb/services/whatsapp/webhook.html
-	
+
 	private static String PHONE_NUMBER_ID = "1372560895949694";
 
 	public String getAccessToken()
@@ -46,11 +46,11 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	{
 		return getServerData().get("verifytoken");
 	}
-	
 
 	/** The Graph API base URL; point it at tools/whatsapp-mock to test locally */
 	public String getServerRoot()
 	{
+		// return "http://localhost:9090/v25.0";
 		String serverroot = getServerData().get("serverroot");
 		if (serverroot == null || serverroot.isBlank())
 		{
@@ -69,13 +69,11 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		PHONE_NUMBER_ID = inPhoneNumberId;
 	}
 
-
 	public Data getServerData()
 	{
 		Data server = getMediaArchive().getCachedData("aiserver", "metagraph");
 		return server;
 	}
-
 
 	public void verifyWebhook(WebPageRequest inReq)
 	{
