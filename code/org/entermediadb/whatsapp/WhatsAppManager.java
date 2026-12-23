@@ -48,6 +48,17 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	}
 	
 
+	/** The Graph API base URL; point it at tools/whatsapp-mock to test locally */
+	public String getServerRoot()
+	{
+		String serverroot = getServerData().get("serverroot");
+		if (serverroot == null || serverroot.isBlank())
+		{
+			return "https://graph.facebook.com/v25.0";
+		}
+		return serverroot;
+	}
+
 	public static String getPhoneNumberId()
 	{
 		return PHONE_NUMBER_ID;
@@ -322,7 +333,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	{
 		JSONObject replyBody = WhatsAppResponse.buildTextReply(toPhoneNumber, messageText);
 
-		String url = "https://graph.facebook.com/v25.0/" + getPhoneNumberId() + "/messages";
+		String url = getServerRoot() + "/" + getPhoneNumberId() + "/messages";
 
 		CloseableHttpResponse resp = null;
 
