@@ -12,6 +12,7 @@ import org.entermediadb.ai.agentjobs.AgentJobManager;
 import org.entermediadb.ai.automation.AutomationManager;
 import org.entermediadb.ai.llm.VelocityRenderUtil;
 import org.entermediadb.asset.MediaArchive;
+import org.entermediadb.inventory.InventoryToolManager;
 import org.entermediadb.jsonrpc.JsonRpcResponseBuilder;
 import org.json.simple.JSONObject;
 import org.openedit.CatalogEnabled;
@@ -91,6 +92,11 @@ public class McpManager implements CatalogEnabled
         return (AgentJobManager) getModuleManager().getBean(getCatalogId(), "agentJobManager", true);
     }
 
+
+    public InventoryToolManager getInventoryToolManager()
+    {
+        return (InventoryToolManager) getModuleManager().getBean(getCatalogId(), "inventoryToolManager");
+    }
 
     public String getCatalogId()
     {
@@ -207,6 +213,7 @@ public class McpManager implements CatalogEnabled
 
                     String fp = "/" + appid + "/ai/mcp/method/tools/list.json";
                     inReq.putPageValue("modules", profile.getEntities());
+                    inReq.putPageValue("inventorytools", getInventoryToolManager().canUse(inReq.getUser()));
 
                     String toolsArrString = getRenderUtil().loadInputFromTemplate(inReq, fp);
 
@@ -222,7 +229,21 @@ public class McpManager implements CatalogEnabled
                         response = new JsonRpcResponseBuilder(id).withResponse("Invalid tools/call request. Missing tool name.", true).build();
                     }
                     else
-                        if (GET_JOB_STATUS.equals(automationid))
+                        if (automationid.startsWith(InventoryToolManager.TOOL_PREFIX))
+                        {
+                            // Answered right away, there is no job to poll
+                            Map arguments = params != null ? (Map) params.get("arguments") : null;
+                            try
+                            {
+                                response = new JsonRpcResponseBuilder(id).withResponse(getInventoryToolManager().call(inReq.getUser(), automationid, arguments), false).build();
+                            }
+                            catch (Exception ex)
+                            {
+                                log.error("MCP tool failed: " + automationid, ex);
+                                response = new JsonRpcResponseBuilder(id).withResponse(ex.getMessage(), true).build();
+                            }
+                        }
+                        else if (GET_JOB_STATUS.equals(automationid))
                         {
                             Map arguments = params != null ? (Map) params.get("arguments") : null;
                             String jobid = arguments != null ? (String) arguments.get("jobid") : null;

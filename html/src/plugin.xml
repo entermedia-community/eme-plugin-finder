@@ -3227,6 +3227,12 @@
 		</property>
 	</bean>
 
+	<bean id="inventoryToolManager" class="org.entermediadb.inventory.InventoryToolManager" scope="prototype">
+		<property name="moduleManager">
+			<ref bean="moduleManager" />
+		</property>
+	</bean>
+
 	<bean id="AgentWorkspace" class="org.entermediadb.ai.skills.AgentWorkspace">
 		<property name="moduleManager">
 			<ref bean="moduleManager" />

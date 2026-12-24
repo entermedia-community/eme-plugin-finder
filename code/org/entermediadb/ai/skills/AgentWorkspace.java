@@ -5,9 +5,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import org.entermediadb.asset.MediaArchive;
 import org.entermediadb.asset.modules.BaseMediaModule;
@@ -17,6 +19,9 @@ import org.openedit.Data;
 import org.openedit.OpenEditException;
 import org.openedit.data.Searcher;
 import org.openedit.repository.ContentItem;
+import org.openedit.users.User;
+import org.openedit.users.UserManager;
+import org.openedit.util.JSONParser;
 
 /**
  * A module (bean AgentWorkspace) for the folder a employee's OpenCode sessions work in, and the
@@ -116,6 +121,15 @@ public class AgentWorkspace extends BaseMediaModule
 	 */
 	public File folderFor(MediaArchive inArchive, String inUserId)
 	{
+		return folderFor(inArchive, inUserId, inUserId);
+	}
+
+	/**
+	 * Like {@link #folderFor(MediaArchive, String)}, with the skills and AGENTS.md of another id: a WhatsApp
+	 * sender works in their own folder with the skills of the profile they write to.
+	 */
+	public File folderFor(MediaArchive inArchive, String inUserId, String inSkillsId)
+	{
 		File user = userFolder(inUserId);
 		if (!user.isDirectory() && !user.mkdirs() && !user.isDirectory())
 		{
@@ -141,8 +155,8 @@ public class AgentWorkspace extends BaseMediaModule
 				}
 			}
 		}
-		syncSkills(inArchive, inUserId, user);
-		syncInstructions(inArchive, inUserId, user);
+		syncSkills(inArchive, inSkillsId, user);
+		syncInstructions(inArchive, inSkillsId, user);
 		// Create the .env file for the user if it doesn't exist
 		File env = new File(user, ".env");
 		if (!env.exists())
@@ -178,6 +192,75 @@ public class AgentWorkspace extends BaseMediaModule
 			}
 		}
 		return user;
+	}
+
+	/**
+	 * Logs the sessions in a user's folder in to this server's MCP tools as that user, by writing an
+	 * application password into their opencode.json. Does nothing while the one there still works.
+	 */
+	@SuppressWarnings("unchecked")
+	public void connectMcp(MediaArchive inArchive, String inUserId)
+	{
+		File config = new File(userFolder(inUserId), "opencode.json");
+		UserManager users = inArchive.getUserManager();
+		try
+		{
+			JSONObject json = config.isFile() ? (JSONObject) new JSONParser().parse(new String(Files.readAllBytes(config.toPath()), StandardCharsets.UTF_8)) : new JSONObject();
+			JSONObject mcp = child(json, "mcp");
+			JSONObject server = child(child(mcp, "servers"), "eme");
+			JSONObject headers = child(server, "headers");
+			String authorization = (String) headers.get("Authorization");
+			User current = authorization == null ? null : users.getUserByBearerToken(authorization.substring("Bearer ".length()));
+			if (current != null && inUserId.equals(current.getId()))
+			{
+				return;
+			}
+
+			String secret = users.getStringEncryption().generateAppSecret();
+			Searcher keys = inArchive.getSearcherManager().getSearcher("system", "userkey");
+			Data key = keys.createNewData();
+			key.setId(UUID.randomUUID().toString().replace("-", ""));
+			key.setValue("userid", inUserId);
+			key.setValue("label", "Chat session tools");
+			key.setValue("created", new Date());
+			key.setValue("enabled", true);
+			key.setValue("keytype", "apppassword");
+			key.setValue("algorithm", "SHA-256");
+			key.setValue("secrethash", users.getStringEncryption().getSha256(secret));
+			keys.saveData(key);
+
+			headers.put("Authorization", "Bearer " + users.getStringEncryption().createAppPassword(key.getId(), secret));
+			server.put("type", "remote");
+			server.put("url", "http://localhost:8080/" + inArchive.getMediaDbId() + "/ai/mcp/");
+			server.put("oauth", false);
+			child(server, "timeout").put("execution", 120000); // counting a photo takes a while
+			server.put("codemode", false); // plain tools; small models do badly at writing code to call them
+			mcp.remove("eme-mediadb"); // from the template, in a form OpenCode v2 does not read
+			Files.write(config.toPath(), json.toJSONString().getBytes(StandardCharsets.UTF_8));
+			Files.setPosixFilePermissions(config.toPath(), PosixFilePermissions.fromString("rw-------"));
+		}
+		catch (Exception e)
+		{
+			throw new OpenEditException("Could not set up the tools in " + config.getAbsolutePath(), e);
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private JSONObject child(JSONObject inParent, String inKey)
+	{
+		JSONObject child = (JSONObject) inParent.get(inKey);
+		if (child == null)
+		{
+			child = new JSONObject();
+			inParent.put(inKey, child);
+		}
+		return child;
+	}
+
+	/** Whether the project has a skills folder for this id */
+	public boolean hasSkills(MediaArchive inArchive, String inUserId)
+	{
+		return sourceSkills(inArchive, inUserId) != null;
 	}
 
 	/**

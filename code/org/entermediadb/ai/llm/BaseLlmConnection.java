@@ -529,8 +529,7 @@ public class BaseLlmConnection implements LlmConnection
 				}
 				log.info(error);
 
-				HttpException ex = new HttpException(error, inPath, resp.getStatusLine().getStatusCode());
-
+				throw new HttpException(error, inPath, resp.getStatusLine().getStatusCode());
 			}
 
 			object = connection.parseJson(resp);
