@@ -31,6 +31,21 @@ public class WhatsAppResponse
 		return body;
 	}
 
+	/** Marks the customer's message as read and shows that a reply is being written */
+	public static JSONObject buildTypingIndicator(String inMessageId)
+	{
+		JSONObject typing = new JSONObject();
+		typing.put("type", "text");
+
+		JSONObject body = new JSONObject();
+		body.put("messaging_product", "whatsapp");
+		body.put("status", "read");
+		body.put("message_id", inMessageId);
+		body.put("typing_indicator", typing);
+
+		return body;
+	}
+
 	public static JSONObject buildTemplateReply(WhatsAppMessage inMessage, String inTemplateName, JSONObject inTemplateParameters)
 	{
 		JSONObject context = new JSONObject();

@@ -191,6 +191,12 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 				return;
 			}
 
+			if (messageid != null)
+			{
+				// On its own thread, so a slow answer from Meta can't hold up the webhook
+				getMediaArchive().getExecutorManager().execute(() -> sendTypingIndicator(messageid));
+			}
+
 			Data channel = getMediaArchive().query("channel").exact("searchtype", chatsearchtype).exact("user", userid).exact("dataid", emeprofile.getId()).searchOne();
 			if (channel == null)
 			{
@@ -454,6 +460,36 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			sendMessage(phoneNumber, getMessageParser().parse((String) message.get("message")));
 		}
 
+	}
+
+	/**
+	 * Marks a received message as read and shows "typing..." to its sender. WhatsApp hides it when the reply
+	 * arrives, or after 25 seconds. The reply does not depend on it, so a failure is only logged.
+	 */
+	protected void sendTypingIndicator(String inMessageId)
+	{
+		CloseableHttpResponse resp = null;
+		try
+		{
+			resp = getConnection().sharedPostWithJson(getServerRoot() + "/" + getPhoneNumberId() + "/messages", WhatsAppResponse.buildTypingIndicator(inMessageId));
+			int status = resp.getStatusLine().getStatusCode();
+			if (status == 200)
+			{
+				log.info("[chat] typing indicator shown for " + inMessageId);
+			}
+			else
+			{
+				log.warn("[chat] typing indicator failed for " + inMessageId + ", status " + status + ": " + EntityUtils.toString(resp.getEntity()));
+			}
+		}
+		catch (Exception e)
+		{
+			log.warn("[chat] typing indicator failed for " + inMessageId, e);
+		}
+		finally
+		{
+			getConnection().release(resp);
+		}
 	}
 
 	public void sendMessage(String toPhoneNumber, String messageText)
