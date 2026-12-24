@@ -7,6 +7,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.Objects;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.http.client.methods.CloseableHttpResponse;
@@ -32,6 +33,8 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	private static final Log log = LogFactory.getLog(WhatsAppManager.class);
 
 	protected HttpSharedConnection fieldConnection;
+	/** The access token fieldConnection sends */
+	protected String fieldConnectionToken;
 
 	// to be moved to config later
 
@@ -56,13 +59,13 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	/** The Graph API base URL; point it at tools/whatsapp-mock to test locally */
 	public String getServerRoot()
 	{
-		return "http://localhost:9090/v25.0";
-		// String serverroot = getServerData().get("serverroot");
-		// if (serverroot == null || serverroot.isBlank())
-		// {
-		// return "https://graph.facebook.com/v25.0";
-		// }
-		// return serverroot;
+		// return "http://localhost:9090/v25.0";
+		String serverroot = getServerData().get("serverroot");
+		if (serverroot == null || serverroot.isBlank())
+		{
+			return "https://graph.facebook.com/v25.0";
+		}
+		return serverroot;
 	}
 
 	public static String getPhoneNumberId()
@@ -259,8 +262,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			{
 				extension = "webp";
 			}
-			String sourcepath = "whatsapp/" + new SimpleDateFormat("yyyy/MM").format(new Date()) + "/" + inChannelId + "/"
-					+ inMessage.getMediaId().replaceAll("[^A-Za-z0-9_-]", "") + "." + extension;
+			String sourcepath = "whatsapp/" + new SimpleDateFormat("yyyy/MM").format(new Date()) + "/" + inChannelId + "/" + inMessage.getMediaId().replaceAll("[^A-Za-z0-9_-]", "") + "." + extension;
 
 			Asset asset = (Asset) getMediaArchive().getAssetSearcher().createNewData();
 			asset.setSourcePath(sourcepath);
@@ -269,8 +271,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			Files.createDirectories(file.getParentFile().toPath());
 			Files.write(file.toPath(), bytes);
 
-			asset = getMediaArchive().getAssetManager().findAssetSource(asset).createAsset(asset, original, new HashMap(), sourcepath, false,
-					getMediaArchive().getUser(inUserId));
+			asset = getMediaArchive().getAssetManager().findAssetSource(asset).createAsset(asset, original, new HashMap(), sourcepath, false, getMediaArchive().getUser(inUserId));
 			asset.setProperty("importstatus", "created");
 			getMediaArchive().saveAsset(asset);
 			getMediaArchive().fireSharedMediaEvent("importing/assetscreated");
@@ -439,7 +440,6 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			{
 				log.info("Sendending: " + replyBody);
 				log.info("Sendint to: " + url);
-				log.info("Access Token:" + getAccessToken());
 				log.error("WhatsApp send failed, status " + statusCode + " " + resp.getStatusLine().getReasonPhrase());
 				log.error(EntityUtils.toString(resp.getEntity()));
 				return;
@@ -457,12 +457,16 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		}
 	}
 
-	protected HttpSharedConnection getConnection()
+	protected synchronized HttpSharedConnection getConnection()
 	{
-		if (fieldConnection == null)
+		// The token can be replaced on the aiserver record while the server runs
+		String token = getAccessToken();
+		if (fieldConnection == null || !Objects.equals(token, fieldConnectionToken))
 		{
-			fieldConnection = new HttpSharedConnection();
-			fieldConnection.addSharedHeader("Authorization", "Bearer " + getAccessToken());
+			HttpSharedConnection connection = new HttpSharedConnection();
+			connection.addSharedHeader("Authorization", "Bearer " + token);
+			fieldConnection = connection;
+			fieldConnectionToken = token;
 		}
 		return fieldConnection;
 	}
