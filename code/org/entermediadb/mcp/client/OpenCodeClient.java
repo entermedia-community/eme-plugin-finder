@@ -559,7 +559,8 @@ public class OpenCodeClient implements CatalogEnabled
     /**
      * Posts a prompt to the session. The v2 prompt endpoint never blocks, so this returns as soon as
      * OpenCode has accepted it; the turn's progress arrives on the queue from
-     * {@link #openEventQueue(String)}. Returns null when accepted, otherwise why not.
+     * {@link #openEventQueue(String)}. Returns the prompt's message id, which that turn's
+     * {@code session.inbox.delivered} event carries as {@code inboxID}. Throws when it is not accepted.
      */
     public String sendPrompt(String inSessionId, String inText)
     {
@@ -582,9 +583,9 @@ public class OpenCodeClient implements CatalogEnabled
         JSONObject message = asObject(unwrapData(posted));
         if (message == null || message.get("id") == null)
         {
-            return "OpenCode did not accept the prompt: " + posted;
+            throw new OpenEditException("OpenCode did not accept the prompt: " + posted);
         }
-        return null;
+        return stringOf(message.get("id"));
     }
 
     // ---------------------------------------------------------------------
@@ -789,32 +790,71 @@ public class OpenCodeClient implements CatalogEnabled
     }
 
     /**
-     * Asks OpenCode directly (not through the event stream) whether the session is idle: the v2 message
-     * list leads with an {@code idle} marker entry when nothing is running. Used to catch a turn whose
-     * end event never reached the event stream. Returns false when unsure.
+     * Asks OpenCode directly (not through the event stream) for the finished answer to one prompt: the
+     * assistant text that follows it in the message list. Used to catch a turn whose end event never
+     * reached the event stream. The v2 list is newest-first and leads with an {@code idle} marker entry
+     * when nothing is running. Returns null while the session is busy, when the prompt is not in the list
+     * (yet), or when unsure, so an earlier prompt's answer is never taken for this one's.
      */
-    public boolean isSessionIdle(String inSessionId)
+    public String finishedReplyTo(String inSessionId, String inPromptId)
     {
         CloseableHttpResponse response = null;
         try
         {
-            response = getConnection().sharedGet(getServerUrl() + "/api/session/" + inSessionId + "/message");
-            Object parsed = request(response);
-            if (parsed instanceof JSONObject)
+            // 200 is the most OpenCode returns at once
+            response = getConnection().sharedGet(getServerUrl() + "/api/session/" + inSessionId + "/message?limit=200");
+            JSONObject parsed = asObject(request(response));
+            Object data = parsed == null ? null : parsed.get("data");
+            if (!(data instanceof JSONArray) || ((JSONArray) data).isEmpty())
             {
-                parsed = ((JSONObject) parsed).get("data");
+                return null;
             }
-            if (parsed instanceof JSONArray && !((JSONArray) parsed).isEmpty())
+            JSONArray messages = (JSONArray) data;
+            JSONObject newest = asObject(messages.get(0));
+            if (newest == null || !"idle".equals(stringOf(newest.get("type"))))
             {
-                JSONObject first = asObject(((JSONArray) parsed).get(0));
-                return first != null && "idle".equals(stringOf(first.get("type")));
+                return null;
             }
-            return false;
+            int prompt = 0;
+            while (prompt < messages.size() && !inPromptId.equals(stringOf(asObject(messages.get(prompt)).get("id"))))
+            {
+                prompt++;
+            }
+            if (prompt == messages.size())
+            {
+                return null;
+            }
+            StringBuilder reply = new StringBuilder();
+            for (int i = prompt - 1; i >= 0; i--)
+            {
+                JSONObject message = asObject(messages.get(i));
+                if ("user".equals(stringOf(message.get("type"))) && reply.length() > 0)
+                {
+                    break; // the next prompt's answer starts here
+                }
+                if (!"assistant".equals(stringOf(message.get("type"))) || !(message.get("content") instanceof JSONArray))
+                {
+                    continue;
+                }
+                for (Object item : (JSONArray) message.get("content"))
+                {
+                    JSONObject part = asObject(item);
+                    if (part != null && "text".equals(part.get("type")) && part.get("text") != null)
+                    {
+                        if (reply.length() > 0)
+                        {
+                            reply.append("\n");
+                        }
+                        reply.append(part.get("text"));
+                    }
+                }
+            }
+            return reply.toString();
         }
         catch (Exception e)
         {
-            log.warn("Could not check whether OpenCode session " + inSessionId + " is idle: " + e.getMessage());
-            return false;
+            log.warn("Could not check whether OpenCode session " + inSessionId + " has answered: " + e.getMessage());
+            return null;
         }
         finally
         {

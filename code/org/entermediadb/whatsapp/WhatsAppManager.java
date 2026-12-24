@@ -3,11 +3,14 @@ package org.entermediadb.whatsapp;
 import java.io.File;
 import java.nio.file.Files;
 import java.text.SimpleDateFormat;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.apache.http.client.methods.CloseableHttpResponse;
@@ -35,6 +38,15 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	protected HttpSharedConnection fieldConnection;
 	/** The access token fieldConnection sends */
 	protected String fieldConnectionToken;
+
+	/** Ids of the last messages taken in. Meta sends a webhook again when it is unsure the first one arrived */
+	protected final Set<String> fieldReceivedIds = Collections.synchronizedSet(Collections.newSetFromMap(new LinkedHashMap<String, Boolean>() {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<String, Boolean> inEldest)
+		{
+			return size() > 5000;
+		}
+	}));
 
 	// to be moved to config later
 
@@ -123,12 +135,23 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 
 		WhatsAppMessage message = new WhatsAppMessage(body);
 
-		if (message != null)
+		String messageid = message.getMessageId();
+		if (messageid != null && !fieldReceivedIds.add(messageid))
+		{
+			// Answering it again would also put every later reply one message behind
+			log.info("[chat] skipping WhatsApp message " + messageid + ", it was already received");
+			inReq.getResponse().setStatus(200);
+			return;
+		}
+
+		boolean saved = false;
+		try
 		{
 			String messagetext = message.getMessageText();
 			String senderPhone = normalizePhoneDigits(message.getSenderPhone());
 			String projectPhone = normalizePhoneDigits(message.getDisplayPhoneNumber());
 
+			log.info("[chat] 1 received " + messageid + " type " + message.getMessageType());
 			log.info("Received message from " + senderPhone + " to " + projectPhone + ": " + messagetext);
 
 			if (senderPhone == null || senderPhone.isEmpty())
@@ -214,6 +237,8 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			whatsappMessage.setValue("functionname", "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm");
 			whatsappMessage.setValue("agentcontextvalues", "{\"currentscenario\":\"eme_chatbot_visitor_chat\"}");
 			getMediaArchive().getSearcher("chatterbox").saveData(whatsappMessage);
+			saved = true;
+			log.info("[chat] 2 saved " + messageid + " as message " + whatsappMessage.getId() + " in channel " + channel.getId());
 
 			if (image != null)
 			{
@@ -233,6 +258,13 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			// Respond to whatsapp
 			// sendMessage(senderPhone, "Hello, we got your message, thank you for sharing.");
 
+		}
+		finally
+		{
+			if (!saved && messageid != null)
+			{
+				fieldReceivedIds.remove(messageid); // not taken in, so let Meta try again
+			}
 		}
 
 		// Meta requires a 200 OK response within seconds, or they will retry sending the payload.
@@ -417,6 +449,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		String phoneNumber = user.get("phonenumber");
 		if (phoneNumber != null)
 		{
+			log.info("[chat] 8 sending reply " + message.get("messageid") + " to WhatsApp");
 			log.info("Broadcasting message to channel " + channel.getId() + " with phone number " + phoneNumber);
 			sendMessage(phoneNumber, getMessageParser().parse((String) message.get("message")));
 		}
@@ -446,6 +479,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			}
 
 			log.info("Reply sent successfully to " + toPhoneNumber + ".");
+			log.info("[chat] 9 WhatsApp accepted the reply: " + EntityUtils.toString(resp.getEntity()));
 		}
 		catch (Exception e)
 		{

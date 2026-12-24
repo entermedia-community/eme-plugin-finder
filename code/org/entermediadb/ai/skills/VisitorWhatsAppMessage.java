@@ -26,6 +26,13 @@ public class VisitorWhatsAppMessage extends VisitorMessage
 		fieldParser = inParser;
 	}
 
+	/** A sent message can't be corrected, so it holds only the answer to its own prompt */
+	@Override
+	protected boolean isShowEarlierWork()
+	{
+		return false;
+	}
+
 	/** The whole message so far, as WhatsApp text */
 	public String text()
 	{

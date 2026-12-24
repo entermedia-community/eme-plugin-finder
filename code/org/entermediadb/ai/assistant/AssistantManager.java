@@ -51,7 +51,11 @@ public class AssistantManager extends BaseAiManager
 		return getMediaArchive().getEntityManager();
 	}
 
-	public void monitorChannels(ScriptLogger inLog) throws Exception
+	/**
+	 * Starts a reply to every message that has none yet. Synchronized because a new message and the timer can
+	 * both call this: each would find the same message still "received" and answer it twice.
+	 */
+	public synchronized void monitorChannels(ScriptLogger inLog) throws Exception
 	{
 		MediaArchive archive = getMediaArchive();
 		User agent = archive.getUser("agent");
@@ -107,7 +111,7 @@ public class AssistantManager extends BaseAiManager
 				}
 			}
 
-			Collection mostrecents = chats.query().exact("channel", channel.getId()).orgroup("chatmessagestatus", "received refresh").sort("dateDown").search();
+			Collection mostrecents = chats.query().exact("channel", channel.getId()).orgroup("chatmessagestatus", "received refresh").sort("dateUp").search();
 
 			if (mostrecents.isEmpty())
 			{
@@ -115,7 +119,6 @@ public class AssistantManager extends BaseAiManager
 			}
 
 			// Remove from DB
-			// TODO: Use a local lock
 			Collection tosave = new ArrayList();
 
 			for (Iterator iterator2 = mostrecents.iterator(); iterator2.hasNext();)
@@ -137,6 +140,7 @@ public class AssistantManager extends BaseAiManager
 							respondToChannel(inLog, channel, mostrecent);
 						}
 					};
+					log.info("[chat] 3 queued message " + mostrecent.getId() + " in channel " + channel.getId());
 					archive.getExecutorManager().execLater(runnable, 0);
 				}
 				catch (Throwable ex)
@@ -280,6 +284,8 @@ public class AssistantManager extends BaseAiManager
 	public void respondToChannel(ScriptLogger inLog, Data inChannel, MultiValued recentmessage)
 	{
 		MediaArchive archive = getMediaArchive();
+
+		log.info("[chat] 4 answering message " + recentmessage.getId() + " in channel " + inChannel.getId());
 
 		String applicationid = getMediaArchive().getCatalogSettingValue("mediadbappid");
 		ChatMessageContext chatMessageContext = loadChatContext(applicationid, inChannel);

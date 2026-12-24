@@ -6,6 +6,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
 import org.json.simple.JSONObject;
 
 /**
@@ -19,6 +21,8 @@ import org.json.simple.JSONObject;
  */
 public abstract class VisitorMessage
 {
+	private static final Log log = LogFactory.getLog(VisitorMessage.class);
+
 	/** The sales bot skill replies with this to open the meeting request form; it is never shown */
 	public static final String MEETING_MARKER = "[[request_meeting]]";
 
@@ -38,7 +42,8 @@ public abstract class VisitorMessage
 
 	protected boolean fieldShowTools = true;
 
-	protected boolean fieldTurnStarted; // saw an event of this turn, so an earlier turn's end can't finish it
+	protected String fieldPromptId; // the prompt this message answers
+	protected boolean fieldTurnStarted; // OpenCode has taken up that prompt, so an earlier turn's end can't finish this one
 	protected boolean fieldFinished;
 	protected String fieldOutcome; // succeeded, failed or interrupted
 	protected Segment fieldOpenText; // the reply text that is still arriving
@@ -58,6 +63,18 @@ public abstract class VisitorMessage
 		return fieldShowTools;
 	}
 
+	/** The id OpenCode gave the prompt this message answers; the turn starts when OpenCode delivers that prompt */
+	public void setPromptId(String inPromptId)
+	{
+		fieldPromptId = inPromptId;
+	}
+
+	/** Whether text that arrives before this message's own prompt is taken up is shown (it answers an earlier prompt) */
+	protected boolean isShowEarlierWork()
+	{
+		return true;
+	}
+
 	/** Applies one OpenCode event for this session; events that do not change the message are ignored */
 	public void apply(JSONObject inEvent)
 	{
@@ -67,15 +84,31 @@ public abstract class VisitorMessage
 		{
 			return;
 		}
+		if ("session.inbox.delivered".equals(type))
+		{
+			// The session may still be busy with an earlier prompt, so only our own starts the turn
+			if (fieldPromptId != null && fieldPromptId.equals(string(data.get("inboxID"))))
+			{
+				fieldTurnStarted = true;
+				log.info("[chat] 6 OpenCode took up prompt " + fieldPromptId);
+			}
+			else
+			{
+				log.info("[chat] OpenCode took up another prompt " + data.get("inboxID") + " while waiting for " + fieldPromptId);
+			}
+			return;
+		}
+		if (!fieldTurnStarted && !isShowEarlierWork())
+		{
+			if ("session.text.ended".equals(type) || type.matches("session\\.execution\\.(succeeded|failed|interrupted)"))
+			{
+				log.info("[chat] ignored " + type + " of an earlier turn while waiting for prompt " + fieldPromptId);
+			}
+			return;
+		}
 		switch (type)
 		{
-		case "session.inbox.enqueued":
-		case "session.execution.started":
-		case "session.step.started":
-			fieldTurnStarted = true;
-			break;
 		case "session.text.delta":
-			fieldTurnStarted = true;
 			Segment arriving = textSegment(data);
 			if (data.get("delta") != null)
 			{
@@ -84,7 +117,6 @@ public abstract class VisitorMessage
 			fieldOpenText = arriving; // open until its ended event
 			break;
 		case "session.text.ended":
-			fieldTurnStarted = true;
 			// The ended event carries the whole part, so it corrects anything a delta missed
 			Segment part = textSegment(data);
 			if (data.get("text") != null)
@@ -97,11 +129,9 @@ public abstract class VisitorMessage
 			}
 			break;
 		case "session.tool.input.started":
-			fieldTurnStarted = true;
 			toolSegment(data).tool = string(data.get("name"));
 			break;
 		case "session.tool.called":
-			fieldTurnStarted = true;
 			toolSegment(data).target = describe(object(data.get("input")));
 			break;
 		case "session.tool.success":
@@ -191,9 +221,11 @@ public abstract class VisitorMessage
 	{
 		if (!fieldTurnStarted)
 		{
+			log.info("[chat] ignored the end of an earlier turn while waiting for prompt " + fieldPromptId);
 			return; // the end of an earlier turn, not ours
 		}
 		fieldFinished = true;
+		log.info("[chat] 7 prompt " + fieldPromptId + " finished: " + inOutcome + (inError == null ? "" : " (" + inError + ")") + ", " + plainText().length() + " characters");
 		fieldOutcome = inOutcome;
 		fieldOpenText = null;
 		if (inError != null)

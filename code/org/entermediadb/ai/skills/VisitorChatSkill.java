@@ -52,6 +52,8 @@ public class VisitorChatSkill extends BaseSkill
 	protected static final long QUIET_WAIT_MS = TimeUnit.SECONDS.toMillis(10);
 	/** After this long without an event, ask OpenCode directly whether the turn is already over (its end event may have been missed) */
 	protected static final long QUIET_CHECK_MS = TimeUnit.SECONDS.toMillis(10);
+	/** How long to wait for the event stream to connect before sending the prompt anyway */
+	protected static final long STREAM_WAIT_MS = TimeUnit.SECONDS.toMillis(5);
 
 	/** "scenario.step", so running it also switches the chat to that scenario */
 	protected static final String REQUEST_MEETING_FUNCTION = "eme_chatbot_request_meeting.eme_chatbot_request_meeting_confirm";
@@ -142,6 +144,7 @@ public class VisitorChatSkill extends BaseSkill
 		AgentJobManager manager = (AgentJobManager) getMediaArchive().getBean("agentJobManager");
 		OpenCodeClient client = manager.getOpenCodeClient();
 		client.connectToServer(); // listen for events before the prompt goes out
+		client.awaitEventStream(STREAM_WAIT_MS);
 
 		String sessionid = findOrCreateSession(client, inContext, inPrompt);
 
@@ -149,12 +152,10 @@ public class VisitorChatSkill extends BaseSkill
 		try
 		{
 			JSONArray files = isWhatsAppChat(inContext.getChannel()) ? imagesOf(inContext.getUserMessage()) : null;
-			String rejected = client.sendPrompt(sessionid, inPrompt, files);
-			if (rejected != null)
-			{
-				inTurn.fail(rejected);
-				return;
-			}
+			String promptid = client.sendPrompt(sessionid, inPrompt, files);
+			inTurn.setPromptId(promptid);
+			long started = System.currentTimeMillis();
+			log.info("[chat] 5 sent prompt " + promptid + " to session " + sessionid + " (event stream ready: " + client.isEventStreamReady() + ")");
 
 			long deadline = System.currentTimeMillis() + TURN_TIMEOUT_MS;
 			long lastSave = System.currentTimeMillis();
@@ -173,9 +174,13 @@ public class VisitorChatSkill extends BaseSkill
 					if (event == null)
 					{
 						// Quiet. The end event can be lost (event stream reconnecting), so check OpenCode itself
-						if (System.currentTimeMillis() - lastEvent >= QUIET_CHECK_MS && client.isSessionIdle(sessionid))
+						String reply = System.currentTimeMillis() - lastEvent >= QUIET_CHECK_MS ? client.finishedReplyTo(sessionid, promptid) : null;
+						if (reply == null)
 						{
-							String reply = OpenCodeStatusSkill.extractLastAssistantText(client.getMessages(sessionid));
+							log.info("[chat] prompt " + promptid + " still not answered after " + (System.currentTimeMillis() - started) + "ms");
+						}
+						else
+						{
 							log.warn("Employee Chat: OpenCode session " + sessionid + " is idle but its end event never arrived (event stream ready: "
 									+ client.isEventStreamReady() + "); finishing the reply from the session's messages");
 							inTurn.recover(reply);
@@ -215,6 +220,7 @@ public class VisitorChatSkill extends BaseSkill
 		}
 		finally
 		{
+			log.info("[chat] turn over in session " + sessionid + ": " + inTurn.getOutcome());
 			client.closeEventQueue(sessionid, queue);
 		}
 	}
