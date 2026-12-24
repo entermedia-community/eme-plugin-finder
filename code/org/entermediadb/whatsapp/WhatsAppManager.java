@@ -1,6 +1,10 @@
 package org.entermediadb.whatsapp;
 
+import java.io.File;
+import java.nio.file.Files;
+import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import org.apache.commons.logging.Log;
@@ -9,6 +13,7 @@ import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.util.EntityUtils;
 import org.entermediadb.ai.BaseAiManager;
 import org.entermediadb.ai.skills.WhatsAppMessageParser;
+import org.entermediadb.asset.Asset;
 import org.entermediadb.websocket.chat.ChatBroadcastListener;
 import org.entermediadb.websocket.chat.ChatServer;
 import org.json.simple.JSONObject;
@@ -18,6 +23,7 @@ import org.openedit.OpenEditException;
 import org.openedit.WebPageRequest;
 import org.openedit.data.Searcher;
 import org.openedit.hittracker.HitTracker;
+import org.openedit.repository.ContentItem;
 import org.openedit.users.User;
 import org.openedit.util.HttpSharedConnection;
 
@@ -50,13 +56,13 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	/** The Graph API base URL; point it at tools/whatsapp-mock to test locally */
 	public String getServerRoot()
 	{
-		// return "http://localhost:9090/v25.0";
-		String serverroot = getServerData().get("serverroot");
-		if (serverroot == null || serverroot.isBlank())
-		{
-			return "https://graph.facebook.com/v25.0";
-		}
-		return serverroot;
+		return "http://localhost:9090/v25.0";
+		// String serverroot = getServerData().get("serverroot");
+		// if (serverroot == null || serverroot.isBlank())
+		// {
+		// return "https://graph.facebook.com/v25.0";
+		// }
+		// return serverroot;
 	}
 
 	public static String getPhoneNumberId()
@@ -185,12 +191,36 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			whatsappMessage.setValue("channel", channel.getId());
 			whatsappMessage.setValue("date", new Date());
 			whatsappMessage.setValue("dataid", emeprofile.getId());
+			Asset image = null;
+			if (message.getMediaId() != null)
+			{
+				image = saveImage(message, channel.getId(), userid);
+				if (messagetext == null || messagetext.isBlank())
+				{
+					// A system message without text is taken as the reply's own slot, so it needs some
+					messagetext = "(The customer sent a photo without a caption)";
+				}
+				if (image == null)
+				{
+					messagetext = messagetext + "\n(Their photo could not be downloaded)";
+				}
+			}
 			whatsappMessage.setValue("message", messagetext);
 			whatsappMessage.setValue("messagetype", "system");
 			whatsappMessage.setValue("chatmessagestatus", "received");
 			whatsappMessage.setValue("functionname", "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm");
 			whatsappMessage.setValue("agentcontextvalues", "{\"currentscenario\":\"eme_chatbot_visitor_chat\"}");
 			getMediaArchive().getSearcher("chatterbox").saveData(whatsappMessage);
+
+			if (image != null)
+			{
+				Data attachment = getMediaArchive().getSearcher("chatterboxattachment").createNewData();
+				attachment.setValue("date", new Date());
+				attachment.setValue("messageid", whatsappMessage.getId());
+				attachment.setValue("user", userid);
+				attachment.setValue("assetid", image.getId());
+				getMediaArchive().saveData("chatterboxattachment", attachment);
+			}
 
 			// ChatManager chatManager = (ChatManager) getMediaArchive().getBean("chatManager");
 
@@ -204,6 +234,71 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 
 		// Meta requires a 200 OK response within seconds, or they will retry sending the payload.
 		inReq.getResponse().setStatus(200);
+	}
+
+	/** Downloads the message's image and saves it as an asset; null if that fails */
+	protected Asset saveImage(WhatsAppMessage inMessage, String inChannelId, String inUserId)
+	{
+		try
+		{
+			// Meta gives a short lived url for the media id; both requests need the access token
+			Map media = getConnection().parseMap(getConnection().sharedGet(getServerRoot() + "/" + inMessage.getMediaId()));
+			if (media == null || media.get("url") == null)
+			{
+				log.error("No download url for WhatsApp media " + inMessage.getMediaId());
+				return null;
+			}
+			byte[] bytes = download((String) media.get("url"));
+
+			String extension = "jpg";
+			if ("image/png".equals(inMessage.getMimeType()))
+			{
+				extension = "png";
+			}
+			else if ("image/webp".equals(inMessage.getMimeType()))
+			{
+				extension = "webp";
+			}
+			String sourcepath = "whatsapp/" + new SimpleDateFormat("yyyy/MM").format(new Date()) + "/" + inChannelId + "/"
+					+ inMessage.getMediaId().replaceAll("[^A-Za-z0-9_-]", "") + "." + extension;
+
+			Asset asset = (Asset) getMediaArchive().getAssetSearcher().createNewData();
+			asset.setSourcePath(sourcepath);
+			ContentItem original = getMediaArchive().getOriginalContent(asset);
+			File file = new File(original.getAbsolutePath());
+			Files.createDirectories(file.getParentFile().toPath());
+			Files.write(file.toPath(), bytes);
+
+			asset = getMediaArchive().getAssetManager().findAssetSource(asset).createAsset(asset, original, new HashMap(), sourcepath, false,
+					getMediaArchive().getUser(inUserId));
+			asset.setProperty("importstatus", "created");
+			getMediaArchive().saveAsset(asset);
+			getMediaArchive().fireSharedMediaEvent("importing/assetscreated");
+			return asset;
+		}
+		catch (Exception e)
+		{
+			log.error("Could not save WhatsApp image " + inMessage.getMediaId(), e);
+			return null;
+		}
+	}
+
+	protected byte[] download(String inUrl) throws Exception
+	{
+		CloseableHttpResponse resp = getConnection().sharedGet(inUrl);
+		try
+		{
+			int status = resp.getStatusLine().getStatusCode();
+			if (status != 200)
+			{
+				throw new OpenEditException("Media download failed with status " + status);
+			}
+			return EntityUtils.toByteArray(resp.getEntity());
+		}
+		finally
+		{
+			getConnection().release(resp);
+		}
 	}
 
 	public WhatsAppMessageParser getMessageParser()

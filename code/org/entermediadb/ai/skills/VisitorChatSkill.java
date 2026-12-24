@@ -1,6 +1,9 @@
 package org.entermediadb.ai.skills;
 
 import java.io.File;
+import java.io.InputStream;
+import java.util.Base64;
+import java.util.Collection;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -11,12 +14,14 @@ import org.entermediadb.ai.BaseSkill;
 import org.entermediadb.ai.ChatMessageContext;
 import org.entermediadb.ai.agentjobs.AgentJobManager;
 import org.entermediadb.ai.llm.BasicLlmResponse;
+import org.entermediadb.asset.Asset;
 import org.entermediadb.mcp.client.OpenCodeClient;
 import org.entermediadb.websocket.chat.ChatModule;
 import org.json.simple.JSONArray;
 import org.json.simple.JSONObject;
 import org.openedit.Data;
 import org.openedit.MultiValued;
+import org.openedit.repository.ContentItem;
 
 /**
  * Sends every message in a user's Employee Chat to that chat's OpenCode session and shows OpenCode's work
@@ -143,7 +148,8 @@ public class VisitorChatSkill extends BaseSkill
 		BlockingQueue<JSONObject> queue = client.openEventQueue(sessionid);
 		try
 		{
-			String rejected = client.sendPrompt(sessionid, inPrompt);
+			JSONArray files = isWhatsAppChat(inContext.getChannel()) ? imagesOf(inContext.getUserMessage()) : null;
+			String rejected = client.sendPrompt(sessionid, inPrompt, files);
 			if (rejected != null)
 			{
 				inTurn.fail(rejected);
@@ -211,6 +217,42 @@ public class VisitorChatSkill extends BaseSkill
 		{
 			client.closeEventQueue(sessionid, queue);
 		}
+	}
+
+	/** The images attached to a chat message, as OpenCode prompt files */
+	@SuppressWarnings("unchecked")
+	protected JSONArray imagesOf(Data inMessage)
+	{
+		JSONArray files = new JSONArray();
+		Collection<Data> attachments = getMediaArchive().query("chatterboxattachment").exact("messageid", inMessage.getId()).search();
+		for (Data attachment : attachments)
+		{
+			Asset asset = getMediaArchive().getAsset(attachment.get("assetid"));
+			if (asset == null)
+			{
+				continue;
+			}
+			ContentItem original = getMediaArchive().getOriginalContent(asset);
+			String name = original.getName();
+			String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
+			if (!extension.matches("jpg|jpeg|png|webp"))
+			{
+				continue;
+			}
+			try (InputStream input = original.getInputStream())
+			{
+				JSONObject file = new JSONObject();
+				String mime = "image/" + ("jpg".equals(extension) ? "jpeg" : extension);
+				file.put("uri", "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(input.readAllBytes()));
+				file.put("name", name);
+				files.add(file);
+			}
+			catch (Exception e)
+			{
+				log.error("Could not read the attached image " + asset.getId(), e);
+			}
+		}
+		return files;
 	}
 
 	/** Feeds one event to the message; a permission request is refused, since nobody is there to approve it */

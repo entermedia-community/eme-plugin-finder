@@ -563,7 +563,22 @@ public class OpenCodeClient implements CatalogEnabled
      */
     public String sendPrompt(String inSessionId, String inText)
     {
-        Object posted = postJson("/api/session/" + inSessionId + "/prompt", promptBody(inText));
+        return sendPrompt(inSessionId, inText, null);
+    }
+
+    /**
+     * Like {@link #sendPrompt(String, String)}, with attachments the model reads along with the text:
+     * a JSON array of {@code {uri, name}}, where uri may be a data: URL.
+     */
+    @SuppressWarnings("unchecked")
+    public String sendPrompt(String inSessionId, String inText, JSONArray inFiles)
+    {
+        JSONObject body = promptBody(inText);
+        if (inFiles != null && !inFiles.isEmpty())
+        {
+            body.put("files", inFiles);
+        }
+        Object posted = postJson("/api/session/" + inSessionId + "/prompt", body);
         JSONObject message = asObject(unwrapData(posted));
         if (message == null || message.get("id") == null)
         {

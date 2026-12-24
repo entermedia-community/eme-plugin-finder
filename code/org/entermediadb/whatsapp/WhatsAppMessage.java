@@ -10,6 +10,19 @@ public final class WhatsAppMessage
 	private String fieldMessageText;
 	private String fieldMessageType;
 	private String fieldDisplayPhoneNumber;
+	private String fieldMediaId;
+	private String fieldMimeType;
+
+	/** The id to download an attached image with, or null when the message has none */
+	public String getMediaId()
+	{
+		return fieldMediaId;
+	}
+
+	public String getMimeType()
+	{
+		return fieldMimeType;
+	}
 
 	public String getSenderPhone()
 	{
@@ -116,6 +129,16 @@ public final class WhatsAppMessage
 			Map textObj = (Map) messageData.get("text");
 			String messageText = textObj != null ? (String) textObj.get("body") : null;
 			setMessageText(messageText);
+		}
+		else if ("image".equals(messageType))
+		{
+			Map imageObj = (Map) messageData.get("image");
+			if (imageObj != null)
+			{
+				fieldMediaId = (String) imageObj.get("id");
+				fieldMimeType = (String) imageObj.get("mime_type");
+				setMessageText((String) imageObj.get("caption"));
+			}
 		}
 		else if ("interactive".equals(messageType))
 		{
