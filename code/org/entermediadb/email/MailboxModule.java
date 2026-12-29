@@ -1,0 +1,282 @@
+package org.entermediadb.email;
+
+import java.io.File;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.entermediadb.asset.MediaArchive;
+import org.entermediadb.asset.mediadb.BaseJsonModule;
+import org.json.simple.JSONArray;
+import org.json.simple.JSONObject;
+import org.openedit.Data;
+import org.openedit.WebPageRequest;
+import org.openedit.hittracker.HitTracker;
+import org.openedit.users.User;
+
+/**
+ * services/mailbox: the signed-in user's own mail account, limited to mail from emecontact records.
+ *
+ * The mail server is the same for every user and set on the server, so a caller cannot make it
+ * connect elsewhere. Catalog settings: mailbox_server, mailbox_imap_port and mailbox_smtp_port (TLS ports).
+ */
+public class MailboxModule extends BaseJsonModule
+{
+	private static final Log log = LogFactory.getLog(MailboxModule.class);
+
+	private static final int MAX_RECENT = 50;
+	private static final int MAX_REPLY = 200000;
+
+	private interface Action
+	{
+		void run(MediaArchive inArchive, MailboxAccountStore inStore, String inUserId, JSONObject inResult) throws Exception;
+	}
+
+	/** Which address is connected, if any */
+	public void loadAccount(WebPageRequest inReq)
+	{
+		answer(inReq, false, (archive, store, userid, result) -> putAccount(result, store.load(userid)));
+	}
+
+	/** Connects an address after the mail server accepted it */
+	public void connectAccount(WebPageRequest inReq)
+	{
+		answer(inReq, true, (archive, store, userid, result) ->
+		{
+			String email = string(inReq, "email").trim();
+			String password = string(inReq, "password");
+			if (!email.matches("[^@\\s]+@[^@\\s]+") || password.isEmpty())
+			{
+				throw new MailboxException("Enter your email address and password");
+			}
+			MailboxAccountStore.Account account = new MailboxAccountStore.Account(email, password);
+			client(archive, account).verify();
+			store.save(userid, account);
+			putAccount(result, account);
+		});
+	}
+
+	public void disconnectAccount(WebPageRequest inReq)
+	{
+		answer(inReq, true, (archive, store, userid, result) ->
+		{
+			store.delete(userid);
+			putAccount(result, null);
+		});
+	}
+
+	/** The contacts with unread mail, and the recent mail of all contacts */
+	public void loadInbox(WebPageRequest inReq)
+	{
+		answer(inReq, false, (archive, store, userid, result) ->
+		{
+			MailboxAccountStore.Account account = store.load(userid);
+			putAccount(result, account);
+			JSONArray recent = new JSONArray();
+			Map<String, JSONObject> unread = new LinkedHashMap<>(); // the contact with the newest mail first
+			if (account != null)
+			{
+				Map<String, Data> contacts = contactsByAddress(archive);
+				for (Object row : client(archive, account).inbox(contacts.keySet()))
+				{
+					JSONObject message = (JSONObject) row;
+					Data contact = contacts.get(message.remove("contactaddress"));
+					message.put("contact", contactJson(contact));
+					if (Boolean.TRUE.equals(message.get("unread")))
+					{
+						JSONObject entry = unread.computeIfAbsent(contact.getId(), id -> contactJson(contact));
+						entry.merge("unread", 1, (a, b) -> (Integer) a + (Integer) b);
+					}
+					if (recent.size() < MAX_RECENT)
+					{
+						recent.add(message);
+					}
+				}
+			}
+			JSONArray contacts = new JSONArray();
+			contacts.addAll(unread.values());
+			result.put("contacts", contacts);
+			result.put("messages", recent);
+		});
+	}
+
+	/** The mail from and to one contact: contactid */
+	public void loadConversation(WebPageRequest inReq)
+	{
+		answer(inReq, false, (archive, store, userid, result) ->
+		{
+			String id = inReq.getRequestParameter("contactid");
+			Data contact = id == null ? null : (Data) archive.getSearcher("emecontact").searchById(id);
+			if (contact == null)
+			{
+				throw new MailboxException("This contact does not exist");
+			}
+			result.put("contact", contactJson(contact));
+			result.put("messages", connected(archive, store, userid).conversation(addresses(contact)));
+		});
+	}
+
+	/** One message with its body: id. Marks it as read. */
+	public void loadMessage(WebPageRequest inReq)
+	{
+		answer(inReq, false, (archive, store, userid, result) ->
+			result.put("message", connected(archive, store, userid).message(inReq.getRequestParameter("id"))));
+	}
+
+	/** One attachment: id of the message, and index */
+	public void loadAttachment(WebPageRequest inReq)
+	{
+		answer(inReq, false, (archive, store, userid, result) ->
+		{
+			String index = inReq.getRequestParameter("index");
+			int number = index != null && index.matches("\\d{1,4}") ? Integer.parseInt(index) : -1;
+			result.put("attachment", connected(archive, store, userid).attachment(inReq.getRequestParameter("id"), number));
+		});
+	}
+
+	/** Answers a message: id and text */
+	public void sendReply(WebPageRequest inReq)
+	{
+		answer(inReq, true, (archive, store, userid, result) ->
+		{
+			String text = string(inReq, "text");
+			if (text.isBlank())
+			{
+				throw new MailboxException("Write a reply first");
+			}
+			if (text.length() > MAX_REPLY)
+			{
+				throw new MailboxException("This reply is too long");
+			}
+			User user = inReq.getUser();
+			String name = ((user.getFirstName() == null ? "" : user.getFirstName()) + " " + (user.getLastName() == null ? "" : user.getLastName())).trim();
+			boolean saved = connected(archive, store, userid).reply(string(inReq, "id"), text, name.isEmpty() ? null : name);
+			result.put("savedtosent", saved);
+		});
+	}
+
+	// ---------------------------------------------------------------------
+
+	private void answer(WebPageRequest inReq, boolean inChanges, Action inAction)
+	{
+		JSONObject response = new JSONObject();
+		JSONObject result = new JSONObject();
+		try
+		{
+			User user = inReq.getUser();
+			if (user == null)
+			{
+				throw new MailboxException("Please sign in again");
+			}
+			if (inChanges && !isJsonPost(inReq))
+			{
+				throw new MailboxException("Send this as a JSON POST request");
+			}
+			MediaArchive archive = getMediaArchive(inReq);
+			MailboxAccountStore store = new MailboxAccountStore(new File(getRoot(), "WEB-INF/data/" + archive.getCatalogId() + "/mailbox"));
+			inAction.run(archive, store, user.getId(), result);
+			response.put("status", "ok");
+		}
+		catch (MailboxException ex)
+		{
+			result.clear();
+			response.put("status", "error");
+			response.put("message", ex.getMessage());
+		}
+		catch (Exception ex)
+		{
+			log.error("Mailbox request failed", ex);
+			result.clear();
+			response.put("status", "error");
+			response.put("message", "The mailbox request failed on the server");
+		}
+		result.put("response", response);
+		inReq.putPageValue("mailboxjson", result.toJSONString());
+	}
+
+	/** A form on another website can post to us with the user's cookie, but not as application/json */
+	private boolean isJsonPost(WebPageRequest inReq)
+	{
+		String type = inReq.getRequest().getContentType();
+		return "POST".equals(inReq.getMethod()) && type != null && type.startsWith("application/json") && inReq.getJsonRequest() != null;
+	}
+
+	private String string(WebPageRequest inReq, String inKey)
+	{
+		Object value = inReq.getJsonRequest().get(inKey);
+		return value == null ? "" : value.toString();
+	}
+
+	private void putAccount(JSONObject inResult, MailboxAccountStore.Account inAccount)
+	{
+		inResult.put("connected", inAccount != null);
+		inResult.put("email", inAccount == null ? "" : inAccount.email());
+	}
+
+	private MailboxClient connected(MediaArchive inArchive, MailboxAccountStore inStore, String inUserId) throws MailboxException
+	{
+		MailboxAccountStore.Account account = inStore.load(inUserId);
+		if (account == null)
+		{
+			throw new MailboxException("Connect your mail account first");
+		}
+		return client(inArchive, account);
+	}
+
+	private MailboxClient client(MediaArchive inArchive, MailboxAccountStore.Account inAccount)
+	{
+		return new MailboxClient(setting(inArchive, "mailbox_server", "mail.emediadb.net"), Integer.parseInt(setting(inArchive, "mailbox_imap_port", "993")),
+			Integer.parseInt(setting(inArchive, "mailbox_smtp_port", "465")), inAccount.email(), inAccount.password());
+	}
+
+	private String setting(MediaArchive inArchive, String inId, String inDefault)
+	{
+		String value = inArchive.getCatalogSettingValue(inId);
+		return value == null || value.isBlank() ? inDefault : value.trim();
+	}
+
+	private Map<String, Data> contactsByAddress(MediaArchive inArchive)
+	{
+		Map<String, Data> contacts = new HashMap<>();
+		HitTracker hits = inArchive.query("emecontact").all().search();
+		hits.enableBulkOperations();
+		for (Object hit : hits)
+		{
+			for (String address : addresses((Data) hit))
+			{
+				contacts.putIfAbsent(address, (Data) hit);
+			}
+		}
+		return contacts;
+	}
+
+	/** The contact's addresses in lower case; the field sometimes holds more than one */
+	private Collection<String> addresses(Data inContact)
+	{
+		Collection<String> addresses = new java.util.LinkedHashSet<>();
+		String email = inContact.get("email");
+		if (email != null)
+		{
+			for (String address : email.toLowerCase().split("[,;\\s]+"))
+			{
+				if (address.contains("@"))
+				{
+					addresses.add(address);
+				}
+			}
+		}
+		return addresses;
+	}
+
+	private JSONObject contactJson(Data inContact)
+	{
+		JSONObject json = new JSONObject();
+		json.put("id", inContact.getId());
+		json.put("name", inContact.getName() == null ? inContact.get("email") : inContact.getName());
+		json.put("email", inContact.get("email"));
+		return json;
+	}
+}

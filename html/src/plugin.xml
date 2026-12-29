@@ -2016,6 +2016,7 @@
 	<bean id="JsonAssetModule" class="org.entermediadb.asset.mediadb.JsonAssetModule" />
 	<bean id="JsonDataModule" class="org.entermediadb.asset.mediadb.JsonDataModule" />
 	<bean id="JsonAdminModule" class="org.entermediadb.asset.mediadb.JsonAdminModule" />
+	<bean id="MailboxModule" class="org.entermediadb.email.MailboxModule" />
 	<!-- Beans from recently converted classes 01-15-2016 -->
 	<bean id="convertQueue" class="model.assets.BaseConvertQueue">
 		<property name="executorManager">
