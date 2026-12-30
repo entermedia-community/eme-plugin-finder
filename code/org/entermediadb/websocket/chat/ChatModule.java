@@ -569,6 +569,7 @@ public class ChatModule extends BaseMediaModule
 		String channel = inReq.findValue("channel");
 		MultiValued currentchannel = null;
 		Data publicprofile = null;
+		inReq.putPageValue("channelcreated", false);
 		if (PUBLIC_CHANNEL_TYPE.equals(inReq.findValue("channeltype")))
 		{
 			publicprofile = requestedPublicProfile(inReq);
@@ -693,7 +694,11 @@ public class ChatModule extends BaseMediaModule
 		}
 
 		// Create New Channel
-		User user = inReq.getUser();
+		User user = (User) inReq.getPageValue("channeluser");
+		if (user == null)
+		{
+			user = inReq.getUser();
+		}
 		String channeluser = null;
 		if (user != null)
 		{
@@ -732,6 +737,12 @@ public class ChatModule extends BaseMediaModule
 			currentchannel.setValue("workspaceuser", publicprofile.getId());
 		}
 
+		String channel_startup_scenario = (String) inReq.getRequestParameter("channel_startup_scenario");
+		if ( channel_startup_scenario != null)
+		{
+			currentchannel.setValue("startup_scenario", channel_startup_scenario);
+		}
+
 		Calendar now = Calendar.getInstance();
 		now.add(Calendar.SECOND, -1);
 		currentchannel.setValue("refreshdate", now.getTime());
@@ -740,6 +751,7 @@ public class ChatModule extends BaseMediaModule
 
 		inReq.setRequestParameter("channel", currentchannel.getId());
 		inReq.putPageValue("currentchannel", currentchannel);
+		inReq.putPageValue("channelcreated", true);
 		inReq.putPageValue("createnew", false);
 	}
 

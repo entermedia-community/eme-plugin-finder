@@ -68,12 +68,9 @@ public class AgentWorkspace extends BaseMediaModule
 	 */
 	public String workspaceUserOf(Data inChannel)
 	{
-		String workspaceuser = inChannel.get("workspaceuser");
-		if (workspaceuser != null && !workspaceuser.trim().isEmpty())
-		{
-			return workspaceuser.trim();
-		}
-		return inChannel.get("user");
+		String workspaceuser = inChannel.get("dataid");
+
+		return workspaceuser;
 	}
 
 	/** The folder that holds every user's folder */
@@ -241,7 +238,7 @@ public class AgentWorkspace extends BaseMediaModule
 
 	/** The body of the AGENTS.md of a sales workspace that has no skills yet */
 	protected static final String NO_SKILL_INSTRUCTIONS =
-		"No skill created yet, reply to all chat stating that until a skill is created, the bot cannot answer questions. The skill must be created in the project, in /site/[profile_id]/skills, and then the workspace will get it automatically.";
+		"No skill created yet, reply to all chat stating that until a skill is created, the bot cannot answer questions. The skill must be created in the project, in ~/workspaces/[profile_id]/skills, and then the workspace will get it automatically.";
 
 	/**
 	 * Starts the workspace of a sales bot user that has no skills folder in the project with only an

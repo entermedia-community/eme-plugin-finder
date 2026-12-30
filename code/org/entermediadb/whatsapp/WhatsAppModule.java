@@ -16,7 +16,7 @@ public class WhatsAppModule extends BaseMediaModule
 		return whatsappManager;
 	}
 
-	public void handleWebhook(WebPageRequest inReq)
+	public void loadTargetEntity(WebPageRequest inReq)
 	{
 		String method = inReq.getRequest().getMethod();
 
@@ -30,7 +30,7 @@ public class WhatsAppModule extends BaseMediaModule
 		{
 			if ("POST".equalsIgnoreCase(method))
 			{
-				whatsappManager.receiveMessage(inReq);
+				whatsappManager.loadTargetEntity(inReq);
 			}
 			else
 			{
@@ -38,5 +38,12 @@ public class WhatsAppModule extends BaseMediaModule
 				inReq.getResponse().setStatus(405); // Method Not Allowed
 			}
 		}
+	}
+
+	public void saveMessage(WebPageRequest inReq)
+	{
+		WhatsAppManager whatsappManager = getWhatsAppManager(inReq);
+
+		whatsappManager.saveMessage(inReq);
 	}
 }

@@ -36,8 +36,8 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	private static final Log log = LogFactory.getLog(WhatsAppManager.class);
 
 	protected HttpSharedConnection fieldConnection;
-	/** The access token fieldConnection sends */
 	protected String fieldConnectionToken;
+	protected Data fieldServerData;
 
 	/** Ids of the last messages taken in. Meta sends a webhook again when it is unsure the first one arrived */
 	protected final Set<String> fieldReceivedIds = Collections.synchronizedSet(Collections.newSetFromMap(new LinkedHashMap<String, Boolean>() {
@@ -56,7 +56,6 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	// Shakil's https://66d2-103-58-74-150.ngrok-free.app/mediadb/services/whatsapp/webhook.html
 	// Cristobal https://66d2-103-58-74-150.ngrok-free.app/mediadb/services/whatsapp/webhook.html
 
-	private static String PHONE_NUMBER_ID = "1372560895949694";
 
 	public String getAccessToken()
 	{
@@ -71,29 +70,31 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 	/** The Graph API base URL; point it at tools/whatsapp-mock to test locally */
 	public String getServerRoot()
 	{
-		// return "http://localhost:9090/v25.0";
+		//return "http://localhost:9090/v25.0";
+		 
 		String serverroot = getServerData().get("serverroot");
 		if (serverroot == null || serverroot.isBlank())
 		{
 			return "https://graph.facebook.com/v25.0";
 		}
 		return serverroot;
+		
 	}
 
-	public static String getPhoneNumberId()
+	public String getPhoneNumberId()
 	{
-		return PHONE_NUMBER_ID;
+		return getServerData().get("serverapikey");
 	}
 
-	public static void setPhoneNumberId(String inPhoneNumberId)
-	{
-		PHONE_NUMBER_ID = inPhoneNumberId;
-	}
+	
 
 	public Data getServerData()
 	{
-		Data server = getMediaArchive().getCachedData("aiserver", "metagraph");
-		return server;
+		if (fieldServerData == null)
+		{
+			fieldServerData = getMediaArchive().getCachedData("aiserver", "metagraph");
+		}
+		return fieldServerData;
 	}
 
 	public void verifyWebhook(WebPageRequest inReq)
@@ -123,7 +124,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		}
 	}
 
-	public void receiveMessage(WebPageRequest inReq)
+	public void loadTargetEntity(WebPageRequest inReq)
 	{
 		Map body = inReq.getJsonRequest();
 
@@ -133,16 +134,18 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			return;
 		}
 
-		WhatsAppMessage message = new WhatsAppMessage(body);
+		WhatsAppMessage whatsappmessage = new WhatsAppMessage(body);
 
-		if (message.getSenderPhone() == null)
+		if (whatsappmessage.getSenderPhone() == null)
 		{
 			//Keep alive?
 			inReq.getResponse().setStatus(200);
 			return;
 		}
 
-		String messageid = message.getMessageId();
+		inReq.putPageValue("whatsappmessage", whatsappmessage);
+
+		String messageid = whatsappmessage.getMessageId();
 		if (messageid != null && !fieldReceivedIds.add(messageid))
 		{
 			// Answering it again would also put every later reply one message behind
@@ -151,90 +154,86 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			return;
 		}
 
+		String senderPhone = normalizePhoneDigits(whatsappmessage.getSenderPhone());
+		String projectPhone = normalizePhoneDigits(whatsappmessage.getDisplayPhoneNumber());
+
+		log.info("[chat] 1 received " + messageid + " type " + whatsappmessage.getMessageType());
+
+		if (senderPhone == null || senderPhone.isEmpty())
+		{
+			log.warn("Received message without a sender phone number");
+			inReq.getResponse().setStatus(404);
+			return;
+		}
+
+		Data user = findByPhone("user", "phonenumber", senderPhone);
+		if (user == null)
+		{
+			User newuser = getMediaArchive().getUserManager().createUser(null);
+			newuser.setValue("phonenumber", senderPhone);
+			newuser.setValue("creationdate", new Date());
+			newuser.setEnabled(true);
+			getMediaArchive().getUserManager().saveUser(newuser);
+		}
+
+		inReq.putPageValue("channeluser", user);
+
+		String chatsearchtype = "emeprofile";
+
+		Data emeprofile = findByPhone(chatsearchtype, "whatsappphonenumber", projectPhone);
+		if (emeprofile == null)
+		{
+			log.warn("Received message for unknown " + chatsearchtype + " phone number: " + projectPhone);
+			inReq.getResponse().setStatus(404);
+			return;
+		}
+
+		inReq.setRequestParameter("channeldatamodule", "emeprofile");
+		inReq.setRequestParameter("dataid", emeprofile.getId());
+		inReq.setRequestParameter("channeltype", "whatsappchat");
+
+		String profile_startup_scenario = emeprofile.get("startup_scenario");
+		if (profile_startup_scenario == null)
+		{
+			profile_startup_scenario = "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm";
+		}
+		inReq.setRequestParameter("channel_startup_scenario", profile_startup_scenario);
+
+	}
+
+
+	public void saveMessage(WebPageRequest inReq)
+	{
 		boolean saved = false;
+		WhatsAppMessage whatsappmessage= (WhatsAppMessage) inReq.getPageValue("whatsappmessage");
 		try
 		{
-			String messagetext = message.getMessageText();
-			String senderPhone = normalizePhoneDigits(message.getSenderPhone());
-			String projectPhone = normalizePhoneDigits(message.getDisplayPhoneNumber());
-
-			log.info("[chat] 1 received " + messageid + " type " + message.getMessageType());
-			log.info("Received message from " + senderPhone + " to " + projectPhone + ": " + messagetext);
-
-			if (senderPhone == null || senderPhone.isEmpty())
-			{
-				log.warn("Received message without a sender phone number");
-				inReq.getResponse().setStatus(404);
-				return;
-			}
-
-			Data user = findByPhone("user", "phonenumber", senderPhone);
-			String userid;
-			if (user == null)
-			{
-				User newuser = getMediaArchive().getUserManager().createUser(null);
-				newuser.setValue("phonenumber", senderPhone);
-				newuser.setValue("creationdate", new Date());
-				newuser.setEnabled(true);
-				getMediaArchive().getUserManager().saveUser(newuser);
-				userid = newuser.getId();
-			}
-			else
-			{
-				userid = user.getId();
-			}
-			/*
-			 * Data librarycollection = findByPhone("librarycollection", "whatsappphonenumber", projectPhone);
-			 * if (librarycollection == null) { log.warn("Received message for unknown project phone number: " +
-			 * projectPhone); inReq.getResponse().setStatus(404); return; }
-			 */
-
-			String chatsearchtype = "emeprofile";
-
-			Data emeprofile = findByPhone(chatsearchtype, "whatsappphonenumber", projectPhone);
-			if (emeprofile == null)
-			{
-				log.warn("Received message for unknown " + chatsearchtype + " phone number: " + projectPhone);
-				inReq.getResponse().setStatus(404);
-				return;
-			}
-
-			if (messageid != null)
+		
+			if (whatsappmessage.getMessageId() != null)
 			{
 				// On its own thread, so a slow answer from Meta can't hold up the webhook
-				getMediaArchive().getExecutorManager().execute(() -> sendTypingIndicator(messageid));
+				getMediaArchive().getExecutorManager().execute(() -> sendTypingIndicator(whatsappmessage.getMessageId()));
 			}
-
-			Data channel = getMediaArchive().query("channel").exact("searchtype", chatsearchtype).exact("user", userid).exact("dataid", emeprofile.getId()).searchOne();
-			if (channel == null)
-			{
-				channel = getMediaArchive().getSearcher("channel").createNewData();
-				channel.setValue("dataid", emeprofile.getId());
-				channel.setValue("searchtype", chatsearchtype);
-				channel.setValue("user", userid);
-				channel.setValue("date", new Date());
-				channel.setValue("channeltype", "whatsappchat");
-
-			}
-			channel.setValue("refreshdate", new Date());
-			channel.setValue("startup_scenario", "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm");
-
-			getMediaArchive().getSearcher("channel").saveData(channel);
 
 			// AssistantManager assistantManager = (AssistantManager)
 			// getMediaArchive().getBean("assistantManager");
 			// String applicationid = getMediaArchive().getCatalogSettingValue("mediadbappid");
 			// ChatMessageContext context = assistantManager.loadChatContext(applicationid, channel);
 
-			MultiValued whatsappMessage = (MultiValued) getMediaArchive().getSearcher("chatterbox").createNewData();
-			whatsappMessage.setValue("user", userid);
-			whatsappMessage.setValue("channel", channel.getId());
-			whatsappMessage.setValue("date", new Date());
-			whatsappMessage.setValue("dataid", emeprofile.getId());
+			MultiValued chatterboxMessage = (MultiValued) getMediaArchive().getSearcher("chatterbox").createNewData();
+			User user = (User) inReq.getPageValue("channeluser");
+			chatterboxMessage.setValue("user", user.getId());
+			Data channel = (Data) inReq.getPageValue("currentchannel");
+			chatterboxMessage.setValue("channel", channel.getId());
+			chatterboxMessage.setValue("date", new Date());
+			chatterboxMessage.setValue("dataid", channel.get("dataid"));
+
+			String messagetext = whatsappmessage.getMessageText();
+
 			Asset image = null;
-			if (message.getMediaId() != null)
+			if (whatsappmessage.getMediaId() != null)
 			{
-				image = saveImage(message, channel.getId(), userid);
+				image = saveImage(whatsappmessage, channel.getId(), user.getId());
 				if (messagetext == null || messagetext.isBlank())
 				{
 					// A system message without text is taken as the reply's own slot, so it needs some
@@ -245,46 +244,75 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 					messagetext = messagetext + "\n(Their photo could not be downloaded)";
 				}
 			}
-			whatsappMessage.setValue("message", messagetext);
-			whatsappMessage.setValue("messagetype", "system");
-			whatsappMessage.setValue("chatmessagestatus", "received");
-			whatsappMessage.setValue("functionname", "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm");
-			whatsappMessage.setValue("agentcontextvalues", "{\"currentscenario\":\"eme_chatbot_visitor_chat\"}");
-			getMediaArchive().getSearcher("chatterbox").saveData(whatsappMessage);
+			chatterboxMessage.setValue("message", messagetext);
+			chatterboxMessage.setValue("messagetype", "system");
+			chatterboxMessage.setValue("chatmessagestatus", "received");
+			
+			chatterboxMessage.setValue("functionname", channel.get("startup_scenario"));
+			
+			//chatterboxMessage.setValue("agentcontextvalues", "{\"currentscenario\":\"eme_chatbot_visitor_chat\"}");
+			getMediaArchive().getSearcher("chatterbox").saveData(chatterboxMessage);
 			saved = true;
-			log.info("[chat] 2 saved " + messageid + " as message " + whatsappMessage.getId() + " in channel " + channel.getId());
+			log.info("[chat] 2 saved " + whatsappmessage.getMessageId() + " as message " + chatterboxMessage.getId() + " in channel " + channel.getId());
 
 			if (image != null)
 			{
 				Data attachment = getMediaArchive().getSearcher("chatterboxattachment").createNewData();
 				attachment.setValue("date", new Date());
-				attachment.setValue("messageid", whatsappMessage.getId());
-				attachment.setValue("user", userid);
+				attachment.setValue("messageid", chatterboxMessage.getId());
+				attachment.setValue("user", user.getId());
 				attachment.setValue("assetid", image.getId());
 				getMediaArchive().saveData("chatterboxattachment", attachment);
 			}
 
-			// ChatManager chatManager = (ChatManager) getMediaArchive().getBean("chatManager");
-
-			getChatServer().broadcastMessage(getMediaArchive().getCatalogId(), whatsappMessage);
-			getMediaArchive().fireSharedMediaEvent("llm/monitorchats");
-
-			// Respond to whatsapp
-			// sendMessage(senderPhone, "Hello, we got your message, thank you for sharing.");
+			getChatServer().broadcastMessage(getMediaArchive().getCatalogId(), chatterboxMessage);
+			//getMediaArchive().fireSharedMediaEvent("llm/monitorchats");
 
 		}
 		finally
 		{
-			if (!saved && messageid != null)
+			if (!saved && whatsappmessage.getMessageId() != null)
 			{
-				fieldReceivedIds.remove(messageid); // not taken in, so let Meta try again
+				fieldReceivedIds.remove(whatsappmessage.getMessageId()); // not taken in, so let Meta try again
 			}
-		}
 
-		// Meta requires a 200 OK response within seconds, or they will retry sending the payload.
-		inReq.getResponse().setStatus(200);
+			// Meta requires a 200 OK response within seconds, or they will retry sending the payload.
+			inReq.getResponse().setStatus(200);
+		}
 	}
 
+
+	/*Data loadChannel()
+	{
+
+		Data channel = getMediaArchive().query("channel").exact("searchtype", chatsearchtype).exact("user", userid).exact("dataid", emeprofile.getId()).searchOne();
+
+			boolean firstmessage = false;
+			if (channel == null)
+			{
+				channel = getMediaArchive().getSearcher("channel").createNewData();
+				channel.setValue("dataid", emeprofile.getId());
+				channel.setValue("searchtype", chatsearchtype);
+				channel.setValue("user", userid);
+				channel.setValue("date", new Date());
+				channel.setValue("channeltype", "whatsappchat");
+
+				String profile_startup_scenario = emeprofile.get("startup_scenario");
+				if (profile_startup_scenario == null)
+				{
+					profile_startup_scenario = "eme_chatbot_visitor_chat.eme_chatbot_visitor_chat_confirm";
+				}
+
+				channel.setValue("startup_scenario", profile_startup_scenario);
+				firstmessage = true;
+			}
+			channel.setValue("refreshdate", new Date());
+
+			getMediaArchive().getSearcher("channel").saveData(channel);
+
+			return channel;
+	}
+*/
 	/** Downloads the message's image and saves it as an asset; null if that fails */
 	protected Asset saveImage(WhatsAppMessage inMessage, String inChannelId, String inUserId)
 	{

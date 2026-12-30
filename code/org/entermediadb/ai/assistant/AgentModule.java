@@ -239,9 +239,11 @@ public class AgentModule extends BaseMediaModule
 			chatAgentContext.setCurrentAgentJob(job);
 			mediaArchive.saveData("agentcontext", chatAgentContext);
 
-			String functionpath = chatAgentContext.getCurrentAgentJob().getScenarioId() + "." + chatAgentContext.getCurrentAgentJobStep().getEnabledId();
-			chatAgentContext.getChannel().setValue("startup_scenario", functionpath);
-			mediaArchive.saveData("channel", chatAgentContext.getChannel());
+			//String functionpath = chatAgentContext.getCurrentAgentJob().getScenarioId() + "." + chatAgentContext.getCurrentAgentJobStep().getEnabledId();
+			//chatAgentContext.getChannel().setValue("startup_scenario", functionpath);
+			//mediaArchive.saveData("channel", chatAgentContext.getChannel());
+
+			chatAgentContext.put("currentscenario", chatAgentContext.getCurrentAgentJob().getScenarioId());
 
 			firesystemmessage = true;
 			// Set in the page's xconf; sent to the agent when a chat starts, never shown in the chat
