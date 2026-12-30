@@ -174,6 +174,12 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			newuser.setValue("creationdate", new Date());
 			newuser.setEnabled(true);
 			getMediaArchive().getUserManager().saveUser(newuser);
+			user = newuser;
+		}
+		if (user == null)
+		{
+			log.error("No user or failed to create" + " for WhatsApp message from phone number: " + senderPhone);
+			return;
 		}
 
 		inReq.putPageValue("channeluser", user);
