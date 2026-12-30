@@ -229,7 +229,7 @@ public class JsonDataModule extends BaseJsonModule
 
 	}
 
-	protected void checkAssetUploads(WebPageRequest inReq, MediaArchive archive, Searcher searcher, Data newdata)
+	public void checkAssetUploads(WebPageRequest inReq, MediaArchive archive, Searcher searcher, Data newdata)
 	{
 		if (inReq.getRequest() != null && inReq.getRequest().getContentType() != null && inReq.getRequest().getContentType().toLowerCase().contains("multipart/form-data"))
 		{

@@ -21,6 +21,7 @@ import org.entermediadb.asset.Asset;
 import org.entermediadb.asset.AssetUtilities;
 import org.entermediadb.asset.Category;
 import org.entermediadb.asset.MediaArchive;
+import org.entermediadb.asset.mediadb.JsonDataModule;
 import org.entermediadb.asset.util.JsonUtil;
 import org.entermediadb.email.WebEmail;
 import org.entermediadb.users.UserProfileManager;
@@ -1929,7 +1930,8 @@ public class ProjectManager implements CatalogEnabled
 
 	/**
 	 * JSON API: saves the project's name, description, url slug and tags (field / field.value
-	 * parameters). Only the owner or an administrator may. Puts "updated" on the page, or "error".
+	 * parameters), and its logo (a file named assetportrait in a multipart request). Only the owner or
+	 * an administrator may. Puts "updated" on the page, or "error".
 	 */
 	public void updateCollection(WebPageRequest inReq)
 	{
@@ -1948,6 +1950,10 @@ public class ProjectManager implements CatalogEnabled
 			inReq.putPageValue("error", "Only the project owner can edit its details");
 			return;
 		}
+
+		// A multipart request can bring a new logo (a file named assetportrait). This also reads its fields.
+		JsonDataModule uploads = (JsonDataModule) getModuleManager().getBean("JsonDataModule");
+		uploads.checkAssetUploads(inReq, archive, archive.getSearcher("librarycollection"), collection);
 
 		List<String> fields = new ArrayList<String>();
 		String[] requested = inReq.getRequestParameters("field");
@@ -1982,17 +1988,25 @@ public class ProjectManager implements CatalogEnabled
 	/**
 	 * JSON API: changes a team membership (collectionid, memberid = librarycollectionusers id,
 	 * ontheteam true/false, teamroles = comma separated collectiverole ids). Needs the viewsettings
-	 * permission. Puts "member" on the page, or "error".
+	 * permission; the project owner may change ontheteam without it. Puts "member" on the page, or
+	 * "error".
 	 */
 	public void updateTeamMember(WebPageRequest inReq)
 	{
 		MediaArchive archive = getMediaArchive();
-		if (!Boolean.TRUE.equals(inReq.getPageValue("canviewsettings")))
-		{
-			inReq.putPageValue("error", "Not allowed to edit team members");
-			return;
-		}
 		String collectionid = inReq.getRequestParameter("collectionid");
+		boolean canviewsettings = Boolean.TRUE.equals(inReq.getPageValue("canviewsettings"));
+		if (!canviewsettings)
+		{
+			Data collection = collectionid == null ? null : archive.getCachedData("librarycollection", collectionid);
+			User user = inReq.getUser();
+			boolean isOwner = collection != null && user != null && user.getId().equals(collection.get("owner"));
+			if (!isOwner || inReq.getRequestParameter("teamroles") != null)
+			{
+				inReq.putPageValue("error", "Not allowed to edit team members");
+				return;
+			}
+		}
 		String memberid = inReq.getRequestParameter("memberid");
 		Data member = memberid == null ? null : archive.query("librarycollectionusers").exact("id", memberid).exact("collectionid", collectionid).searchOne();
 		if (member == null)
