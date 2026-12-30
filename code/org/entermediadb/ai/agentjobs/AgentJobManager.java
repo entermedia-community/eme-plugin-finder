@@ -404,7 +404,8 @@ public class AgentJobManager implements SkillStatusListener, CatalogEnabled
 				{
 					continue;
 				}
-				if (currentJobsRunning.containsKey(job.getId()) || !isRepeatDue(job, new Date()))
+				boolean isDue = isRepeatDue(job, new Date());
+				if (currentJobsRunning.containsKey(job.getId()) || !isDue)
 				{
 					continue;
 				}
@@ -700,7 +701,8 @@ public class AgentJobManager implements SkillStatusListener, CatalogEnabled
 				log.error("Unknown repeatperiod " + period + " on agentjob " + inJob.getId());
 				return false;
 		}
-		return !now.isBefore(next);
+		Boolean isbefore = now.isBefore(next);
+		return !isbefore;
 	}
 
 	protected LocalTime parseRepeatTime(String inTime)
