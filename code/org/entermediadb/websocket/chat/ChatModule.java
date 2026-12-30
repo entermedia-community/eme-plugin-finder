@@ -608,6 +608,10 @@ public class ChatModule extends BaseMediaModule
 		String channeltype = inReq.findValue("channeltype");
 		if (channeltype == null)
 		{
+			channeltype = inReq.getRequestParameter("channeltype");
+		}
+		if (channeltype == null)
+		{
 			throw new IllegalArgumentException("channeltype is required");
 		}
 
