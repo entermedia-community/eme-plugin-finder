@@ -77,7 +77,7 @@ public class MailboxModule extends BaseJsonModule
 		});
 	}
 
-	/** The contacts with unread mail, and the recent mail of all contacts */
+	/** The contacts with recent or unread mail and how much is unread, and the recent mail of all contacts */
 	public void loadInbox(WebPageRequest inReq)
 	{
 		answer(inReq, false, (archive, store, userid, result) ->
@@ -85,7 +85,7 @@ public class MailboxModule extends BaseJsonModule
 			MailboxAccountStore.Account account = store.load(userid);
 			putAccount(result, account);
 			JSONArray recent = new JSONArray();
-			Map<String, JSONObject> unread = new LinkedHashMap<>(); // the contact with the newest mail first
+			Map<String, JSONObject> senders = new LinkedHashMap<>(); // the contact with the newest mail first
 			if (account != null)
 			{
 				Map<String, Data> contacts = contactsByAddress(archive);
@@ -94,11 +94,8 @@ public class MailboxModule extends BaseJsonModule
 					JSONObject message = (JSONObject) row;
 					Data contact = contacts.get(message.remove("contactaddress"));
 					message.put("contact", contactJson(contact));
-					if (Boolean.TRUE.equals(message.get("unread")))
-					{
-						JSONObject entry = unread.computeIfAbsent(contact.getId(), id -> contactJson(contact));
-						entry.merge("unread", 1, (a, b) -> (Integer) a + (Integer) b);
-					}
+					JSONObject sender = senders.computeIfAbsent(contact.getId(), id -> contactJson(contact));
+					sender.merge("unread", Boolean.TRUE.equals(message.get("unread")) ? 1 : 0, (a, b) -> (Integer) a + (Integer) b);
 					if (recent.size() < MAX_RECENT)
 					{
 						recent.add(message);
@@ -106,7 +103,7 @@ public class MailboxModule extends BaseJsonModule
 				}
 			}
 			JSONArray contacts = new JSONArray();
-			contacts.addAll(unread.values());
+			contacts.addAll(senders.values());
 			result.put("contacts", contacts);
 			result.put("messages", recent);
 		});
