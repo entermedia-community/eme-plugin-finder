@@ -28,7 +28,11 @@ import org.json.simple.parser.JSONParser;
  */
 public class MailboxAccountStore
 {
-	public record Account(String email, String password)
+	/**
+	 * @param username the login name; often the email address
+	 * @param servers null for the mail server that the administrator set
+	 */
+	public record Account(String email, String username, String password, MailboxServers servers)
 	{
 		@Override
 		public String toString()
@@ -40,10 +44,13 @@ public class MailboxAccountStore
 	private static final int IV_LENGTH = 12;
 
 	private final Path fieldFolder;
+	private final Path fieldKeyFolder;
 
-	public MailboxAccountStore(File inFolder)
+	/** @param inKeyFolder holds the encryption key; not in the data folder, so a copy of the data alone cannot be read */
+	public MailboxAccountStore(File inFolder, File inKeyFolder)
 	{
 		fieldFolder = inFolder.toPath();
+		fieldKeyFolder = inKeyFolder.toPath();
 	}
 
 	/** The user's account, or null when none is connected */
@@ -60,7 +67,11 @@ public class MailboxAccountStore
 			Cipher cipher = cipher(Cipher.DECRYPT_MODE, inUserId, Arrays.copyOf(stored, IV_LENGTH));
 			byte[] clear = cipher.doFinal(stored, IV_LENGTH, stored.length - IV_LENGTH);
 			JSONObject json = (JSONObject) new JSONParser().parse(new String(clear, StandardCharsets.UTF_8));
-			return new Account((String) json.get("email"), (String) json.get("password"));
+			String email = (String) json.get("email");
+			String username = (String) json.get("username"); // not in accounts saved before other servers were possible
+			JSONObject imap = (JSONObject) json.get("imap");
+			MailboxServers servers = imap == null ? null : new MailboxServers(server(imap), server((JSONObject) json.get("smtp")), true);
+			return new Account(email, username == null ? email : username, (String) json.get("password"), servers);
 		}
 		catch (Exception ex)
 		{
@@ -74,7 +85,13 @@ public class MailboxAccountStore
 		{
 			JSONObject json = new JSONObject();
 			json.put("email", inAccount.email());
+			json.put("username", inAccount.username());
 			json.put("password", inAccount.password());
+			if (inAccount.servers() != null)
+			{
+				json.put("imap", json(inAccount.servers().imap()));
+				json.put("smtp", json(inAccount.servers().smtp()));
+			}
 
 			byte[] iv = new byte[IV_LENGTH];
 			new SecureRandom().nextBytes(iv);
@@ -101,6 +118,20 @@ public class MailboxAccountStore
 		}
 	}
 
+	private JSONObject json(MailboxServers.Server inServer)
+	{
+		JSONObject json = new JSONObject();
+		json.put("host", inServer.host());
+		json.put("port", inServer.port());
+		json.put("starttls", inServer.starttls());
+		return json;
+	}
+
+	private MailboxServers.Server server(JSONObject inJson)
+	{
+		return new MailboxServers.Server((String) inJson.get("host"), ((Number) inJson.get("port")).intValue(), Boolean.TRUE.equals(inJson.get("starttls")));
+	}
+
 	/** Hashed, so that a user id can never point outside the folder */
 	private Path file(String inUserId)
 	{
@@ -125,12 +156,23 @@ public class MailboxAccountStore
 
 	private byte[] key() throws IOException
 	{
-		Path file = fieldFolder.resolve("mailbox.key");
+		Path file = fieldKeyFolder.resolve("mailbox.key");
 		if (!Files.exists(file))
 		{
-			byte[] key = new byte[32];
-			new SecureRandom().nextBytes(key);
-			write(file, Base64.getEncoder().encodeToString(key));
+			Files.createDirectories(fieldKeyFolder);
+			Files.writeString(fieldKeyFolder.resolve(".gitignore"), "*\n"); // branchpush commits every file it finds
+			Path old = fieldFolder.resolve("mailbox.key"); // where the key was at first
+			if (Files.exists(old))
+			{
+				write(file, Files.readString(old));
+				Files.delete(old);
+			}
+			else
+			{
+				byte[] key = new byte[32];
+				new SecureRandom().nextBytes(key);
+				write(file, Base64.getEncoder().encodeToString(key));
+			}
 		}
 		return Base64.getDecoder().decode(Files.readString(file).trim());
 	}
@@ -138,8 +180,8 @@ public class MailboxAccountStore
 	/** Writes the whole file or nothing, readable by the server's own user only */
 	private void write(Path inFile, String inContent) throws IOException
 	{
-		Files.createDirectories(fieldFolder);
-		Path temp = Files.createTempFile(fieldFolder, "write", ".tmp");
+		Files.createDirectories(inFile.getParent());
+		Path temp = Files.createTempFile(inFile.getParent(), "write", ".tmp");
 		try
 		{
 			if (Files.getFileStore(temp).supportsFileAttributeView("posix"))

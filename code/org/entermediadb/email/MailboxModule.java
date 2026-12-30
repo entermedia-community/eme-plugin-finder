@@ -20,8 +20,8 @@ import org.openedit.users.User;
 /**
  * services/mailbox: the signed-in user's own mail account, limited to mail from emecontact records.
  *
- * The mail server is the same for every user and set on the server, so a caller cannot make it
- * connect elsewhere. Catalog settings: mailbox_server, mailbox_imap_port and mailbox_smtp_port (TLS ports).
+ * Mail is on the server in the catalog settings mailbox_server, mailbox_imap_port and mailbox_smtp_port,
+ * unless the address belongs to a known provider or the user gave other servers. See MailboxServers.
  */
 public class MailboxModule extends BaseJsonModule
 {
@@ -41,7 +41,11 @@ public class MailboxModule extends BaseJsonModule
 		answer(inReq, false, (archive, store, userid, result) -> putAccount(result, store.load(userid)));
 	}
 
-	/** Connects an address after the mail server accepted it */
+	/**
+	 * Connects an address after its mail servers accepted the login: email and password, and for another
+	 * mail server also imapserver, smtpserver, imapsecurity and smtpsecurity (ssl or starttls), and
+	 * optionally username.
+	 */
 	public void connectAccount(WebPageRequest inReq)
 	{
 		answer(inReq, true, (archive, store, userid, result) ->
@@ -52,7 +56,12 @@ public class MailboxModule extends BaseJsonModule
 			{
 				throw new MailboxException("Enter your email address and password");
 			}
-			MailboxAccountStore.Account account = new MailboxAccountStore.Account(email, password);
+			String imap = string(inReq, "imapserver").trim();
+			String smtp = string(inReq, "smtpserver").trim();
+			MailboxServers servers = imap.isEmpty() && smtp.isEmpty() ? MailboxServers.known(email)
+				: MailboxServers.custom(imap, "starttls".equals(string(inReq, "imapsecurity")), smtp, "starttls".equals(string(inReq, "smtpsecurity")));
+			String username = string(inReq, "username").trim();
+			MailboxAccountStore.Account account = new MailboxAccountStore.Account(email, username.isEmpty() ? email : username, password, servers);
 			client(archive, account).verify();
 			store.save(userid, account);
 			putAccount(result, account);
@@ -176,7 +185,8 @@ public class MailboxModule extends BaseJsonModule
 				throw new MailboxException("Send this as a JSON POST request");
 			}
 			MediaArchive archive = getMediaArchive(inReq);
-			MailboxAccountStore store = new MailboxAccountStore(new File(getRoot(), "WEB-INF/data/" + archive.getCatalogId() + "/mailbox"));
+			MailboxAccountStore store = new MailboxAccountStore(new File(getRoot(), "WEB-INF/data/" + archive.getCatalogId() + "/mailbox"),
+				new File(getRoot(), "WEB-INF/mailboxkeys/" + archive.getCatalogId()));
 			inAction.run(archive, store, user.getId(), result);
 			response.put("status", "ok");
 		}
@@ -228,8 +238,15 @@ public class MailboxModule extends BaseJsonModule
 
 	private MailboxClient client(MediaArchive inArchive, MailboxAccountStore.Account inAccount)
 	{
-		return new MailboxClient(setting(inArchive, "mailbox_server", "mail.emediadb.net"), Integer.parseInt(setting(inArchive, "mailbox_imap_port", "993")),
-			Integer.parseInt(setting(inArchive, "mailbox_smtp_port", "465")), inAccount.email(), inAccount.password());
+		MailboxServers servers = inAccount.servers();
+		if (servers == null)
+		{
+			String host = setting(inArchive, "mailbox_server", "mail.emediadb.net");
+			int imap = Integer.parseInt(setting(inArchive, "mailbox_imap_port", "993"));
+			int smtp = Integer.parseInt(setting(inArchive, "mailbox_smtp_port", "465"));
+			servers = new MailboxServers(new MailboxServers.Server(host, imap, imap == 143), new MailboxServers.Server(host, smtp, smtp == 587), false);
+		}
+		return new MailboxClient(servers, inAccount);
 	}
 
 	private String setting(MediaArchive inArchive, String inId, String inDefault)

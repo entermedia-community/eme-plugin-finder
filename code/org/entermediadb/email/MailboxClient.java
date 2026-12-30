@@ -46,7 +46,7 @@ import org.jsoup.safety.Safelist;
 import com.sun.mail.imap.IMAPFolder;
 
 /**
- * One user's mailbox on the mail server: reads over IMAP and replies over SMTP, both with TLS.
+ * One user's mailbox on the mail server: reads over IMAP and replies over SMTP, both encrypted.
  *
  * Every call opens its own connection, so nothing stays open for a user who left. A message id is
  * "in" or "out" (received or sent), the folder's UIDVALIDITY and the message's UID.
@@ -61,19 +61,15 @@ public class MailboxClient
 	private static final int MAX_CONVERSATION = 200;
 	private static final long MAX_ATTACHMENT = 25L * 1024 * 1024;
 
-	private final String fieldHost;
-	private final int fieldImapPort;
-	private final int fieldSmtpPort;
+	private final MailboxServers fieldServers;
+	private final MailboxAccountStore.Account fieldAccount;
 	private final String fieldEmail;
-	private final String fieldPassword;
 
-	public MailboxClient(String inHost, int inImapPort, int inSmtpPort, String inEmail, String inPassword)
+	public MailboxClient(MailboxServers inServers, MailboxAccountStore.Account inAccount)
 	{
-		fieldHost = inHost;
-		fieldImapPort = inImapPort;
-		fieldSmtpPort = inSmtpPort;
-		fieldEmail = inEmail;
-		fieldPassword = inPassword;
+		fieldServers = inServers;
+		fieldAccount = inAccount;
+		fieldEmail = inAccount.email();
 	}
 
 	private interface Work<T>
@@ -81,10 +77,18 @@ public class MailboxClient
 		T run(Store inStore) throws Exception;
 	}
 
-	/** Checks that the mail server accepts the address and password */
+	/** Checks that both servers accept the login */
 	public void verify() throws MailboxException
 	{
 		withStore(store -> null);
+		try (Transport transport = connectSmtp())
+		{
+			log.debug("Connected " + fieldEmail);
+		}
+		catch (Exception ex)
+		{
+			throw failure("outgoing (SMTP)", ex);
+		}
 	}
 
 	/** Mail in the inbox from these addresses (lower case), newest first: all unread and the recent read ones */
@@ -225,6 +229,10 @@ public class MailboxClient
 			{
 				original.setFlag(Flags.Flag.SEEN, true);
 				original.setFlag(Flags.Flag.ANSWERED, true);
+				if (fieldServers.savesSentMail())
+				{
+					return true;
+				}
 				Folder sent = findSent(store);
 				if (sent == null)
 				{
@@ -252,22 +260,19 @@ public class MailboxClient
 		Store store = null;
 		try
 		{
-			store = Session.getInstance(properties("imaps")).getStore("imaps");
-			store.connect(fieldHost, fieldImapPort, fieldEmail, fieldPassword);
+			MailboxServers.Server imap = fieldServers.imap();
+			String protocol = imap.starttls() ? "imap" : "imaps";
+			store = Session.getInstance(properties(protocol, imap)).getStore(protocol);
+			store.connect(imap.host(), imap.port(), fieldAccount.username(), fieldAccount.password());
 			return inWork.run(store);
 		}
 		catch (MailboxException ex)
 		{
 			throw ex;
 		}
-		catch (AuthenticationFailedException ex)
-		{
-			throw new MailboxException("The mail server did not accept this address and password", ex);
-		}
 		catch (Exception ex)
 		{
-			log.error("Mailbox of " + fieldEmail + " failed", ex);
-			throw new MailboxException("The mail server could not be reached or did not answer", ex);
+			throw failure("incoming (IMAP)", ex);
 		}
 		finally
 		{
@@ -287,9 +292,8 @@ public class MailboxClient
 
 	private void send(MimeMessage inMessage) throws MailboxException
 	{
-		try (Transport transport = Session.getInstance(properties("smtps")).getTransport("smtps"))
+		try (Transport transport = connectSmtp())
 		{
-			transport.connect(fieldHost, fieldSmtpPort, fieldEmail, fieldPassword);
 			transport.sendMessage(inMessage, inMessage.getAllRecipients());
 		}
 		catch (MessagingException ex)
@@ -299,12 +303,50 @@ public class MailboxClient
 		}
 	}
 
-	private Properties properties(String inProtocol)
+	private Transport connectSmtp() throws MessagingException
+	{
+		MailboxServers.Server smtp = fieldServers.smtp();
+		String protocol = smtp.starttls() ? "smtp" : "smtps";
+		Transport transport = Session.getInstance(properties(protocol, smtp)).getTransport(protocol);
+		transport.connect(smtp.host(), smtp.port(), fieldAccount.username(), fieldAccount.password());
+		return transport;
+	}
+
+	/** What to tell the user about a failed connection */
+	private MailboxException failure(String inServer, Exception inProblem)
+	{
+		for (Throwable cause = inProblem; cause != null; cause = cause.getCause())
+		{
+			if (cause instanceof PublicSocketFactory.BlockedAddressException)
+			{
+				log.warn("Mailbox of " + fieldEmail + ": the " + inServer + " server is not on the public internet");
+				return new MailboxException("The " + inServer + " server name does not lead to a public mail server", inProblem);
+			}
+		}
+		if (inProblem instanceof AuthenticationFailedException)
+		{
+			return new MailboxException("The " + inServer + " mail server did not accept this login" + fieldServers.loginHint(), inProblem);
+		}
+		log.error("Mailbox of " + fieldEmail + " failed on the " + inServer + " server", inProblem);
+		return new MailboxException("The " + inServer + " mail server could not be reached or did not answer", inProblem);
+	}
+
+	private Properties properties(String inProtocol, MailboxServers.Server inServer)
 	{
 		String prefix = "mail." + inProtocol + ".";
 		Properties props = new Properties();
 		props.put(prefix + "auth", "true");
 		props.put(prefix + "ssl.checkserveridentity", "true");
+		if (inServer.starttls())
+		{
+			props.put(prefix + "starttls.enable", "true");
+			props.put(prefix + "starttls.required", "true"); // never the password over an open line
+		}
+		if (fieldServers.open())
+		{
+			props.put(prefix + "socketFactory", new PublicSocketFactory());
+			props.put(prefix + "socketFactory.fallback", "false"); // or it connects without the check
+		}
 		props.put(prefix + "connectiontimeout", "10000");
 		props.put(prefix + "timeout", "30000");
 		props.put(prefix + "writetimeout", "30000");
