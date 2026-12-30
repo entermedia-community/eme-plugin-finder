@@ -177,6 +177,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 		}
 
 		inReq.putPageValue("channeluser", user);
+		inReq.setRequestParameter("channeluserid", user.getId());
 
 		String chatsearchtype = "emeprofile";
 
@@ -188,7 +189,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			return;
 		}
 
-		inReq.putPageValue("channeldatamodule", "emeprofile");
+		inReq.setRequestParameter("channeldatamodule", "emeprofile");
 		inReq.setRequestParameter("dataid", emeprofile.getId());
 		inReq.putPageValue("channeltype", "whatsappchat");
 		inReq.setRequestParameter("channeltype", "whatsappchat");

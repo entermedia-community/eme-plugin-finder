@@ -618,6 +618,10 @@ public class ChatModule extends BaseMediaModule
 		String channeldatamodule = inReq.findValue("channeldatamodule");
 		if (channeldatamodule == null)
 		{
+			channeldatamodule = inReq.getRequestParameter("channeldatamodule");
+		}
+		if (channeldatamodule == null)
+		{
 			channeldatamodule = inReq.findValue("module");
 		}
 
@@ -699,6 +703,14 @@ public class ChatModule extends BaseMediaModule
 
 		// Create New Channel
 		User user = (User) inReq.getPageValue("channeluser");
+		if (user == null)
+		{
+			String userid = inReq.getRequestParameter("channeluserid");
+			if (userid != null)
+			{
+				user = getMediaArchive(inReq).getUser(userid);
+			}
+		}
 		if (user == null)
 		{
 			user = inReq.getUser();
