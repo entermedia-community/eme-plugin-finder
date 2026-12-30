@@ -135,6 +135,13 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 
 		WhatsAppMessage message = new WhatsAppMessage(body);
 
+		if (message.getSenderPhone() == null)
+		{
+			//Keep alive?
+			inReq.getResponse().setStatus(200);
+			return;
+		}
+
 		String messageid = message.getMessageId();
 		if (messageid != null && !fieldReceivedIds.add(messageid))
 		{
@@ -167,6 +174,7 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			{
 				User newuser = getMediaArchive().getUserManager().createUser(null);
 				newuser.setValue("phonenumber", senderPhone);
+				newuser.setValue("creationdate", new Date());
 				newuser.setEnabled(true);
 				getMediaArchive().getUserManager().saveUser(newuser);
 				userid = newuser.getId();
