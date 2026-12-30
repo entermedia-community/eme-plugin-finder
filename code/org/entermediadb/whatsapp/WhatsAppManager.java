@@ -188,9 +188,9 @@ public class WhatsAppManager extends BaseAiManager implements ChatBroadcastListe
 			return;
 		}
 
-		inReq.setRequestParameter("channeldatamodule", "emeprofile");
+		inReq.putPageValue("channeldatamodule", "emeprofile");
 		inReq.setRequestParameter("dataid", emeprofile.getId());
-		inReq.setRequestParameter("channeltype", "whatsappchat");
+		inReq.putPageValue("channeltype", "whatsappchat");
 
 		String profile_startup_scenario = emeprofile.get("startup_scenario");
 		if (profile_startup_scenario == null)
