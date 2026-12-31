@@ -1,10 +1,15 @@
 package org.entermediadb.email;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+
+import javax.mail.internet.InternetAddress;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -30,6 +35,9 @@ public class MailboxModule extends BaseJsonModule
 	private static final int MAX_RECENT = 50;
 	private static final int MAX_TEXT = 200000;
 	private static final int MAX_SUBJECT = 500;
+	private static final int MAX_CC = 50;
+	/** Many mail servers refuse a message over 25 MB, and encoding makes files a third larger */
+	private static final long MAX_ATTACHMENTS = 15L * 1024 * 1024;
 
 	private interface Action
 	{
@@ -184,28 +192,86 @@ public class MailboxModule extends BaseJsonModule
 		});
 	}
 
-	/** Sends a new message: to, which must be the address of a contact, subject and text */
+	/**
+	 * Sends a new message: to, subject and text, and optionally cc (a list of addresses) and attachments
+	 * (a list of name and base64 content). Every address must be the one of a contact.
+	 */
 	public void sendMail(WebPageRequest inReq)
 	{
 		answer(inReq, true, (archive, store, userid, result) ->
 		{
-			String to = string(inReq, "to").trim().toLowerCase();
-			Data contact = contactsByAddress(archive).get(to);
-			if (contact == null)
+			Map<String, Data> contacts = contactsByAddress(archive);
+			String email = string(inReq, "to").trim().toLowerCase();
+			InternetAddress to = contactAddress(contacts, email);
+			Map<String, InternetAddress> cc = new LinkedHashMap<>();
+			for (Object value : list(inReq, "cc"))
 			{
-				throw new MailboxException("Choose a contact with an email address");
+				String copy = String.valueOf(value).trim().toLowerCase();
+				if (!copy.equals(email))
+				{
+					cc.put(copy, contactAddress(contacts, copy));
+				}
+			}
+			if (cc.size() > MAX_CC)
+			{
+				throw new MailboxException("Choose at most " + MAX_CC + " contacts for Cc");
 			}
 			String subject = string(inReq, "subject").replaceAll("\\s+", " ").trim();
 			if (subject.length() > MAX_SUBJECT)
 			{
 				throw new MailboxException("This subject is too long");
 			}
-			boolean saved = connected(archive, store, userid).send(to, contact.getName(), subject, text(inReq), senderName(inReq));
+			boolean saved = connected(archive, store, userid).send(to, cc.values(), subject, text(inReq), attachments(inReq), senderName(inReq));
 			result.put("savedtosent", saved);
 		});
 	}
 
 	// ---------------------------------------------------------------------
+
+	private InternetAddress contactAddress(Map<String, Data> inContacts, String inEmail) throws MailboxException
+	{
+		Data contact = inContacts.get(inEmail);
+		if (contact == null)
+		{
+			throw new MailboxException(inEmail.isEmpty() ? "Choose a contact with an email address" : inEmail + " is not the address of a contact");
+		}
+		return MailboxClient.address(inEmail, contact.getName());
+	}
+
+	private Collection<MailboxClient.Attachment> attachments(WebPageRequest inReq) throws MailboxException
+	{
+		Collection<MailboxClient.Attachment> attachments = new ArrayList<>();
+		long size = 0;
+		for (Object row : list(inReq, "attachments"))
+		{
+			if (!(row instanceof Map<?, ?> file) || !(file.get("name") instanceof String name) || !(file.get("content") instanceof String content))
+			{
+				throw new MailboxException("An attachment could not be read");
+			}
+			byte[] data;
+			try
+			{
+				data = Base64.getDecoder().decode(content);
+			}
+			catch (IllegalArgumentException ex)
+			{
+				throw new MailboxException("An attachment could not be read", ex);
+			}
+			size += data.length;
+			if (size > MAX_ATTACHMENTS)
+			{
+				throw new MailboxException("The attachments are larger than 15 MB together");
+			}
+			String clean = name.replaceAll("[\\p{Cntrl}/\\\\]+", "_").trim(); // no paths or extra mail headers
+			attachments.add(new MailboxClient.Attachment(clean.isEmpty() ? "attachment" : clean, data));
+		}
+		return attachments;
+	}
+
+	private Collection<?> list(WebPageRequest inReq, String inKey)
+	{
+		return inReq.getJsonRequest().get(inKey) instanceof Collection<?> values ? values : List.of();
+	}
 
 	private String text(WebPageRequest inReq) throws MailboxException
 	{

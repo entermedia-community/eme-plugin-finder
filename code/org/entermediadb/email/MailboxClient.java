@@ -1,6 +1,9 @@
 package org.entermediadb.email;
 
+import java.io.BufferedInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -11,7 +14,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 
+import javax.activation.DataHandler;
 import javax.mail.Address;
 import javax.mail.AuthenticationFailedException;
 import javax.mail.FetchProfile;
@@ -27,13 +32,16 @@ import javax.mail.Store;
 import javax.mail.Transport;
 import javax.mail.UIDFolder;
 import javax.mail.internet.InternetAddress;
+import javax.mail.internet.MimeBodyPart;
 import javax.mail.internet.MimeMessage;
+import javax.mail.internet.MimeMultipart;
 import javax.mail.internet.MimeUtility;
 import javax.mail.search.FlagTerm;
 import javax.mail.search.FromStringTerm;
 import javax.mail.search.OrTerm;
 import javax.mail.search.RecipientStringTerm;
 import javax.mail.search.SearchTerm;
+import javax.mail.util.ByteArrayDataSource;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -132,7 +140,7 @@ public class MailboxClient
 				if (sent != null)
 				{
 					open(sent, Folder.READ_ONLY);
-					SearchTerm to = new OrTerm(inAddresses.stream().map(a -> new RecipientStringTerm(RecipientType.TO, a)).toArray(SearchTerm[]::new));
+					SearchTerm to = new OrTerm(inAddresses.stream().flatMap(a -> Stream.of(new RecipientStringTerm(RecipientType.TO, a), new RecipientStringTerm(RecipientType.CC, a))).toArray(SearchTerm[]::new));
 					addRows(rows, sent, newest(sent.search(to)), "out", inAddresses);
 				}
 			}
@@ -183,7 +191,7 @@ public class MailboxClient
 			}
 			Part part = content.attachments.get(inIndex);
 			byte[] data;
-			try (InputStream in = part.getInputStream())
+			try (InputStream in = open(part))
 			{
 				data = in.readNBytes((int) MAX_ATTACHMENT + 1);
 			}
@@ -240,28 +248,32 @@ public class MailboxClient
 		});
 	}
 
-	/** Sends a new message. False when it was sent but not saved in the sent folder. */
-	public boolean send(String inTo, String inToName, String inSubject, String inText, String inFromName) throws MailboxException
+	/** A file to send */
+	public record Attachment(String name, byte[] content)
 	{
-		InternetAddress recipient;
+	}
+
+	/** An address with the name to show, which can be null */
+	public static InternetAddress address(String inEmail, String inName) throws MailboxException
+	{
 		try
 		{
-			recipient = new InternetAddress(inTo, inToName, "UTF-8");
-			recipient.validate();
+			InternetAddress address = new InternetAddress(inEmail, inName, "UTF-8");
+			address.validate();
+			return address;
 		}
 		catch (Exception ex)
 		{
-			throw new MailboxException(inTo + " is not a valid email address", ex);
+			throw new MailboxException(inEmail + " is not a valid email address", ex);
 		}
+	}
+
+	/** Sends a new message. False when it was sent but not saved in the sent folder. */
+	public boolean send(InternetAddress inTo, Collection<InternetAddress> inCc, String inSubject, String inText, Collection<Attachment> inAttachments, String inFromName) throws MailboxException
+	{
 		return withStore(store ->
 		{
-			MimeMessage message = new MimeMessage((Session) null);
-			message.setRecipient(RecipientType.TO, recipient);
-			message.setFrom(new InternetAddress(fieldEmail, inFromName, "UTF-8"));
-			message.setSubject(inSubject, "UTF-8");
-			message.setSentDate(new Date());
-			message.setText(inText.trim(), "UTF-8");
-			message.saveChanges();
+			MimeMessage message = compose(new InternetAddress(fieldEmail, inFromName, "UTF-8"), inTo, inCc, inSubject, inText, inAttachments);
 			send(message);
 
 			// The mail is out, see reply
@@ -276,6 +288,38 @@ public class MailboxClient
 				return false;
 			}
 		});
+	}
+
+	static MimeMessage compose(InternetAddress inFrom, InternetAddress inTo, Collection<InternetAddress> inCc, String inSubject, String inText, Collection<Attachment> inAttachments) throws Exception
+	{
+		MimeMessage message = new MimeMessage((Session) null);
+		message.setFrom(inFrom);
+		message.setRecipient(RecipientType.TO, inTo);
+		message.setRecipients(RecipientType.CC, inCc.toArray(new Address[0]));
+		message.setSubject(inSubject, "UTF-8");
+		message.setSentDate(new Date());
+		if (inAttachments.isEmpty())
+		{
+			message.setText(inText.trim(), "UTF-8");
+		}
+		else
+		{
+			MimeBodyPart text = new MimeBodyPart();
+			text.setText(inText.trim(), "UTF-8");
+			MimeMultipart parts = new MimeMultipart(text);
+			for (Attachment attachment : inAttachments)
+			{
+				String type = URLConnection.guessContentTypeFromName(attachment.name());
+				MimeBodyPart part = new MimeBodyPart();
+				part.setDataHandler(new DataHandler(new ByteArrayDataSource(attachment.content(), type == null ? "application/octet-stream" : type)));
+				part.setFileName(MimeUtility.encodeText(attachment.name(), "UTF-8", null));
+				part.setDisposition(Part.ATTACHMENT);
+				parts.addBodyPart(part);
+			}
+			message.setContent(parts);
+		}
+		message.saveChanges();
+		return message;
 	}
 
 	private void saveSent(Store inStore, MimeMessage inMessage) throws MessagingException
@@ -396,6 +440,12 @@ public class MailboxClient
 		return props;
 	}
 
+	/** Buffered, because JavaMail's own base64 stream makes readNBytes and readAllBytes stop after 16 KB */
+	static InputStream open(Part inPart) throws IOException, MessagingException
+	{
+		return new BufferedInputStream(inPart.getInputStream());
+	}
+
 	private Folder open(Folder inFolder, int inMode) throws MessagingException
 	{
 		inFolder.open(inMode);
@@ -476,7 +526,12 @@ public class MailboxClient
 				continue;
 			}
 			// The server searches for a part of the address, so compare the whole of it here
-			String address = match("in".equals(inDirection) ? message.getFrom() : message.getRecipients(RecipientType.TO), inAddresses);
+			boolean received = "in".equals(inDirection);
+			String address = match(received ? message.getFrom() : message.getRecipients(RecipientType.TO), inAddresses);
+			if (address == null && !received)
+			{
+				address = match(message.getRecipients(RecipientType.CC), inAddresses);
+			}
 			if (address != null)
 			{
 				JSONObject row = summary(message, prefix + uids.getUID(message));
@@ -612,7 +667,7 @@ public class MailboxClient
 			}
 			catch (java.io.UnsupportedEncodingException ex)
 			{
-				try (InputStream in = inPart.getInputStream())
+				try (InputStream in = open(inPart))
 				{
 					return new String(in.readAllBytes(), StandardCharsets.UTF_8);
 				}
