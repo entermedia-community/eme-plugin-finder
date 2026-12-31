@@ -46,7 +46,7 @@ import org.jsoup.safety.Safelist;
 import com.sun.mail.imap.IMAPFolder;
 
 /**
- * One user's mailbox on the mail server: reads over IMAP and replies over SMTP, both encrypted.
+ * One user's mailbox on the mail server: reads over IMAP and sends over SMTP, both encrypted.
  *
  * Every call opens its own connection, so nothing stays open for a user who left. A message id is
  * "in" or "out" (received or sent), the folder's UIDVALIDITY and the message's UID.
@@ -229,18 +229,7 @@ public class MailboxClient
 			{
 				original.setFlag(Flags.Flag.SEEN, true);
 				original.setFlag(Flags.Flag.ANSWERED, true);
-				if (fieldServers.savesSentMail())
-				{
-					return true;
-				}
-				Folder sent = findSent(store);
-				if (sent == null)
-				{
-					sent = store.getFolder("Sent");
-					sent.create(Folder.HOLDS_MESSAGES);
-				}
-				reply.setFlag(Flags.Flag.SEEN, true);
-				sent.appendMessages(new Message[] { reply });
+				saveSent(store, reply);
 				return true;
 			}
 			catch (MessagingException ex)
@@ -249,6 +238,60 @@ public class MailboxClient
 				return false;
 			}
 		});
+	}
+
+	/** Sends a new message. False when it was sent but not saved in the sent folder. */
+	public boolean send(String inTo, String inToName, String inSubject, String inText, String inFromName) throws MailboxException
+	{
+		InternetAddress recipient;
+		try
+		{
+			recipient = new InternetAddress(inTo, inToName, "UTF-8");
+			recipient.validate();
+		}
+		catch (Exception ex)
+		{
+			throw new MailboxException(inTo + " is not a valid email address", ex);
+		}
+		return withStore(store ->
+		{
+			MimeMessage message = new MimeMessage((Session) null);
+			message.setRecipient(RecipientType.TO, recipient);
+			message.setFrom(new InternetAddress(fieldEmail, inFromName, "UTF-8"));
+			message.setSubject(inSubject, "UTF-8");
+			message.setSentDate(new Date());
+			message.setText(inText.trim(), "UTF-8");
+			message.saveChanges();
+			send(message);
+
+			// The mail is out, see reply
+			try
+			{
+				saveSent(store, message);
+				return true;
+			}
+			catch (MessagingException ex)
+			{
+				log.error("Mail was sent, but not saved in the sent folder of " + fieldEmail, ex);
+				return false;
+			}
+		});
+	}
+
+	private void saveSent(Store inStore, MimeMessage inMessage) throws MessagingException
+	{
+		if (fieldServers.savesSentMail())
+		{
+			return;
+		}
+		Folder sent = findSent(inStore);
+		if (sent == null)
+		{
+			sent = inStore.getFolder("Sent");
+			sent.create(Folder.HOLDS_MESSAGES);
+		}
+		inMessage.setFlag(Flags.Flag.SEEN, true);
+		sent.appendMessages(new Message[] { inMessage });
 	}
 
 	// ---------------------------------------------------------------------
@@ -298,8 +341,8 @@ public class MailboxClient
 		}
 		catch (MessagingException ex)
 		{
-			log.error("Could not send a reply from " + fieldEmail, ex);
-			throw new MailboxException("The mail server did not send the reply", ex);
+			log.error("Could not send mail from " + fieldEmail, ex);
+			throw new MailboxException("The mail server did not send this email", ex);
 		}
 	}
 

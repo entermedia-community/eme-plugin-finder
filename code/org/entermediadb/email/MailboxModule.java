@@ -28,7 +28,8 @@ public class MailboxModule extends BaseJsonModule
 	private static final Log log = LogFactory.getLog(MailboxModule.class);
 
 	private static final int MAX_RECENT = 50;
-	private static final int MAX_REPLY = 200000;
+	private static final int MAX_TEXT = 200000;
+	private static final int MAX_SUBJECT = 500;
 
 	private interface Action
 	{
@@ -178,23 +179,55 @@ public class MailboxModule extends BaseJsonModule
 	{
 		answer(inReq, true, (archive, store, userid, result) ->
 		{
-			String text = string(inReq, "text");
-			if (text.isBlank())
+			boolean saved = connected(archive, store, userid).reply(string(inReq, "id"), text(inReq), senderName(inReq));
+			result.put("savedtosent", saved);
+		});
+	}
+
+	/** Sends a new message: to, which must be the address of a contact, subject and text */
+	public void sendMail(WebPageRequest inReq)
+	{
+		answer(inReq, true, (archive, store, userid, result) ->
+		{
+			String to = string(inReq, "to").trim().toLowerCase();
+			Data contact = contactsByAddress(archive).get(to);
+			if (contact == null)
 			{
-				throw new MailboxException("Write a reply first");
+				throw new MailboxException("Choose a contact with an email address");
 			}
-			if (text.length() > MAX_REPLY)
+			String subject = string(inReq, "subject").replaceAll("\\s+", " ").trim();
+			if (subject.length() > MAX_SUBJECT)
 			{
-				throw new MailboxException("This reply is too long");
+				throw new MailboxException("This subject is too long");
 			}
-			User user = inReq.getUser();
-			String name = ((user.getFirstName() == null ? "" : user.getFirstName()) + " " + (user.getLastName() == null ? "" : user.getLastName())).trim();
-			boolean saved = connected(archive, store, userid).reply(string(inReq, "id"), text, name.isEmpty() ? null : name);
+			boolean saved = connected(archive, store, userid).send(to, contact.getName(), subject, text(inReq), senderName(inReq));
 			result.put("savedtosent", saved);
 		});
 	}
 
 	// ---------------------------------------------------------------------
+
+	private String text(WebPageRequest inReq) throws MailboxException
+	{
+		String text = string(inReq, "text");
+		if (text.isBlank())
+		{
+			throw new MailboxException("Write a message first");
+		}
+		if (text.length() > MAX_TEXT)
+		{
+			throw new MailboxException("This message is too long");
+		}
+		return text;
+	}
+
+	/** The user's own name, or null */
+	private String senderName(WebPageRequest inReq)
+	{
+		User user = inReq.getUser();
+		String name = ((user.getFirstName() == null ? "" : user.getFirstName()) + " " + (user.getLastName() == null ? "" : user.getLastName())).trim();
+		return name.isEmpty() ? null : name;
+	}
 
 	private void answer(WebPageRequest inReq, boolean inChanges, Action inAction)
 	{
