@@ -2138,6 +2138,8 @@
 		lazy-init="default" />
 	<bean id="librarySearchSecurity" class="org.entermediadb.asset.search.librarySearchSecurity"
 		lazy-init="default" />
+	<bean id="emailmessageSearchSecurity" class="org.entermediadb.asset.search.emailmessageSearchSecurity"
+		lazy-init="default" />
 	<bean id="librarycollectionSearchSecurity"
 		class="org.entermediadb.asset.search.librarycollectionSearchSecurity" lazy-init="default" />
 	<bean id="assetSearchSecurity" class="org.entermediadb.asset.search.AssetSearchSecurity"

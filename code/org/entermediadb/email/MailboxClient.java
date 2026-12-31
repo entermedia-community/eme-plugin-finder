@@ -10,9 +10,11 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
@@ -67,6 +69,7 @@ public class MailboxClient
 	private static final int RECENT = 300;
 	private static final int MAX_UNREAD = 1000;
 	private static final int MAX_CONVERSATION = 200;
+	private static final int MAX_STORED = 1000000;
 	private static final long MAX_ATTACHMENT = 25L * 1024 * 1024;
 
 	private final MailboxServers fieldServers;
@@ -208,10 +211,8 @@ public class MailboxClient
 
 	/**
 	 * Answers a message. The recipient always comes from the message itself, never from the caller.
-	 *
-	 * @return false when the reply was sent but no copy could be put in the sent folder
 	 */
-	public boolean reply(String inId, String inText, String inFromName) throws MailboxException
+	public Sent reply(String inId, String inText, String inFromName) throws MailboxException
 	{
 		return withStore(store ->
 		{
@@ -238,12 +239,12 @@ public class MailboxClient
 				original.setFlag(Flags.Flag.SEEN, true);
 				original.setFlag(Flags.Flag.ANSWERED, true);
 				saveSent(store, reply);
-				return true;
+				return new Sent(true, sentMail(reply));
 			}
 			catch (MessagingException ex)
 			{
 				log.error("Reply was sent, but not saved in the sent folder of " + fieldEmail, ex);
-				return false;
+				return new Sent(false, sentMail(reply));
 			}
 		});
 	}
@@ -268,8 +269,8 @@ public class MailboxClient
 		}
 	}
 
-	/** Sends a new message. False when it was sent but not saved in the sent folder. */
-	public boolean send(InternetAddress inTo, Collection<InternetAddress> inCc, String inSubject, String inText, Collection<Attachment> inAttachments, String inFromName) throws MailboxException
+	/** Sends a new message */
+	public Sent send(InternetAddress inTo, Collection<InternetAddress> inCc, String inSubject, String inText, Collection<Attachment> inAttachments, String inFromName) throws MailboxException
 	{
 		return withStore(store ->
 		{
@@ -280,14 +281,179 @@ public class MailboxClient
 			try
 			{
 				saveSent(store, message);
-				return true;
+				return new Sent(true, sentMail(message));
 			}
 			catch (MessagingException ex)
 			{
 				log.error("Mail was sent, but not saved in the sent folder of " + fieldEmail, ex);
-				return false;
+				return new Sent(false, sentMail(message));
 			}
 		});
+	}
+
+	/**
+	 * A mail that is out.
+	 *
+	 * @param saved false when no copy could be put in the sent folder
+	 * @param mail null when it could not be read back
+	 */
+	public record Sent(boolean saved, Mail mail)
+	{
+	}
+
+	/**
+	 * What is stored of an email.
+	 *
+	 * @param mailboxId null when it was just sent, and its place in the sent folder is not known
+	 * @param messageId the Message-ID header, or null
+	 * @param addresses in lower case: the sender of received mail, or the recipients of sent mail
+	 */
+	public record Mail(boolean sent, String mailboxId, String messageId, String subject, String from, String to, String cc, Date date, String text, String html, List<String> attachments, Set<String> addresses)
+	{
+		/** What tells this mail from the others in the same direction */
+		public String key()
+		{
+			return messageId == null ? mailboxId : messageId;
+		}
+	}
+
+	/** Where {@link #sync} stores mail */
+	public interface Keeper
+	{
+		/** The UID of the newest mail stored from this folder, or 0 */
+		long lastUid(boolean inSent, long inValidity);
+
+		/** Which of these keys are stored already */
+		Set<String> stored(boolean inSent, long inValidity, Collection<String> inKeys);
+
+		void store(Mail inMail);
+	}
+
+	/**
+	 * Stores the mail received from and sent to these addresses (lower case) that is not stored yet: all that
+	 * arrived since the last time, and the recent mail before that. Nothing is marked as read.
+	 */
+	public void sync(Collection<String> inAddresses, Keeper inKeeper) throws MailboxException
+	{
+		withStore(store ->
+		{
+			sync(open(store.getFolder("INBOX"), Folder.READ_ONLY), false, inAddresses, inKeeper);
+			Folder sent = findSent(store);
+			if (sent != null)
+			{
+				sync(open(sent, Folder.READ_ONLY), true, inAddresses, inKeeper);
+			}
+			return null;
+		});
+	}
+
+	void sync(Folder inFolder, boolean inSent, Collection<String> inAddresses, Keeper inKeeper) throws MessagingException
+	{
+		int count = inFolder.getMessageCount();
+		if (count == 0)
+		{
+			return;
+		}
+		UIDFolder uids = (UIDFolder) inFolder;
+		long validity = uids.getUIDValidity();
+		Map<Integer, Message> found = new TreeMap<>(); // the oldest first, so that a sync that stops halfway can go on
+		for (Message message : inFolder.getMessages(Math.max(1, count - RECENT + 1), count))
+		{
+			found.put(message.getMessageNumber(), message);
+		}
+		long last = inKeeper.lastUid(inSent, validity);
+		if (last > 0)
+		{
+			for (Message message : uids.getMessagesByUID(last + 1, UIDFolder.LASTUID))
+			{
+				found.put(message.getMessageNumber(), message);
+			}
+		}
+		fetch(inFolder, found.values());
+
+		Map<String, Message> wanted = new java.util.LinkedHashMap<>();
+		for (Message message : found.values())
+		{
+			if (!message.isSet(Flags.Flag.DELETED) && addresses(message, inSent).stream().anyMatch(inAddresses::contains))
+			{
+				String id = ((MimeMessage) message).getMessageID();
+				wanted.putIfAbsent(id == null ? prefix(inSent, validity) + uids.getUID(message) : id, message);
+			}
+		}
+		wanted.keySet().removeAll(inKeeper.stored(inSent, validity, wanted.keySet()));
+		for (Message message : wanted.values())
+		{
+			try
+			{
+				inKeeper.store(mail((MimeMessage) message, inSent, prefix(inSent, validity) + uids.getUID(message)));
+			}
+			catch (Exception ex)
+			{
+				if (!inFolder.isOpen())
+				{
+					throw new MessagingException("The connection was lost", ex);
+				}
+				log.error("An email of " + fieldEmail + " could not be stored", ex);
+			}
+		}
+	}
+
+	/** Never fails: the mail is out, and an error would make the user send it again */
+	private Mail sentMail(MimeMessage inMessage)
+	{
+		try
+		{
+			return mail(inMessage, true, null);
+		}
+		catch (Exception ex)
+		{
+			log.error("Mail sent from " + fieldEmail + " could not be read back", ex);
+			return null;
+		}
+	}
+
+	Mail mail(MimeMessage inMessage, boolean inSent, String inMailboxId) throws Exception
+	{
+		Content content = new Content();
+		content.read(inMessage);
+		JSONObject html = new JSONObject();
+		content.putHtml(html);
+		List<String> files = new ArrayList<>();
+		for (Part part : content.attachments)
+		{
+			files.add(fileName(part, files.size()));
+		}
+		Date date = inMessage.getReceivedDate() == null ? inMessage.getSentDate() : inMessage.getReceivedDate();
+		return new Mail(inSent, inMailboxId, inMessage.getMessageID(), inMessage.getSubject() == null ? "" : inMessage.getSubject(),
+			display(inMessage.getFrom()), display(inMessage.getRecipients(RecipientType.TO)), display(inMessage.getRecipients(RecipientType.CC)),
+			date, cut(content.plain().trim()), cut((String) html.get("html")), files, addresses(inMessage, inSent));
+	}
+
+	private String cut(String inText)
+	{
+		return inText.length() > MAX_STORED ? inText.substring(0, MAX_STORED) : inText;
+	}
+
+	private Set<String> addresses(Message inMessage, boolean inSent) throws MessagingException
+	{
+		Set<String> all = new LinkedHashSet<>();
+		for (Address[] some : inSent ? new Address[][] { inMessage.getRecipients(RecipientType.TO), inMessage.getRecipients(RecipientType.CC) } : new Address[][] { inMessage.getFrom() })
+		{
+			for (Address address : some == null ? new Address[0] : some)
+			{
+				if (address instanceof InternetAddress internet && internet.getAddress() != null)
+				{
+					all.add(internet.getAddress().toLowerCase());
+				}
+			}
+		}
+		return all;
+	}
+
+	/** How the ids of the messages in a folder start */
+	static String prefix(boolean inSent, long inValidity)
+	{
+		return (inSent ? "out." : "in.") + inValidity + ".";
 	}
 
 	static MimeMessage compose(InternetAddress inFrom, InternetAddress inTo, Collection<InternetAddress> inCc, String inSubject, String inText, Collection<Attachment> inAttachments) throws Exception
@@ -509,14 +675,18 @@ public class MailboxClient
 		return all.subList(Math.max(0, all.size() - MAX_CONVERSATION), all.size());
 	}
 
-	private void addRows(List<JSONObject> inRows, Folder inFolder, Collection<Message> inMessages, String inDirection, Collection<String> inAddresses) throws MessagingException
+	private void fetch(Folder inFolder, Collection<Message> inMessages) throws MessagingException
 	{
 		FetchProfile profile = new FetchProfile();
 		profile.add(FetchProfile.Item.ENVELOPE);
 		profile.add(FetchProfile.Item.FLAGS);
 		profile.add(UIDFolder.FetchProfileItem.UID);
 		inFolder.fetch(inMessages.toArray(new Message[0]), profile);
+	}
 
+	private void addRows(List<JSONObject> inRows, Folder inFolder, Collection<Message> inMessages, String inDirection, Collection<String> inAddresses) throws MessagingException
+	{
+		fetch(inFolder, inMessages);
 		UIDFolder uids = (UIDFolder) inFolder;
 		String prefix = inDirection + "." + uids.getUIDValidity() + ".";
 		for (Message message : inMessages)

@@ -18,6 +18,7 @@ import org.entermediadb.asset.upload.FileUpload;
 import org.entermediadb.asset.upload.FileUploadItem;
 import org.entermediadb.asset.upload.UploadRequest;
 import org.entermediadb.asset.util.JsonUtil;
+import org.entermediadb.email.MailArchive;
 import org.json.simple.JSONObject;
 import org.openedit.Data;
 import org.openedit.MultiValued;
@@ -159,6 +160,7 @@ public class JsonDataModule extends BaseJsonModule
 		String catalogid = findCatalogId(inReq);
 		MediaArchive archive = getMediaArchive(inReq, catalogid);
 		String searchtype = resolveSearchType(inReq);
+		checkCanWrite(searchtype);
 		Searcher searcher = archive.getSearcher(searchtype);
 		Data newdata = searcher.createNewData();
 
@@ -266,7 +268,7 @@ public class JsonDataModule extends BaseJsonModule
 
 		Data data = (Data) searcher.searchById(id);
 
-		if (data == null)
+		if (data == null || !MailArchive.canRead(searchtype, data, inReq.getUser()))
 		{
 			// throw new OpenEditException("Asset was not found!");
 			return null;
@@ -290,7 +292,7 @@ public class JsonDataModule extends BaseJsonModule
 
 		Data data = (Data) searcher.searchById(id);
 
-		if (data == null)
+		if (data == null || !MailArchive.canRead(searchtype, data, inReq.getUser()))
 		{
 			// throw new OpenEditException("Asset was not found!");
 			// if( inReq.getResponse() != null)
@@ -331,11 +333,21 @@ public class JsonDataModule extends BaseJsonModule
 		return searchtype;
 	}
 
+	/** Stored mail is a copy of the mailbox, so nobody writes it here */
+	private void checkCanWrite(String inSearchType)
+	{
+		if (MailArchive.TABLE.equals(inSearchType))
+		{
+			throw new OpenEditException("Stored mail cannot be changed");
+		}
+	}
+
 	public void updateData(WebPageRequest inReq)
 	{
 		String catalogid = findCatalogId(inReq);
 		MediaArchive archive = getMediaArchive(inReq, catalogid);
 		String searchtype = resolveSearchType(inReq);
+		checkCanWrite(searchtype);
 		Searcher searcher = archive.getSearcher(searchtype);
 		Data newdata = loadData(inReq);
 		if (newdata == null)

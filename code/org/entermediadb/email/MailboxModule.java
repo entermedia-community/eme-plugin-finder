@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.mail.internet.InternetAddress;
 
@@ -21,6 +22,7 @@ import org.openedit.Data;
 import org.openedit.WebPageRequest;
 import org.openedit.hittracker.HitTracker;
 import org.openedit.users.User;
+import org.openedit.util.ExecutorManager;
 
 /**
  * services/mailbox: the signed-in user's own mail account, limited to mail from emecontact records.
@@ -38,6 +40,12 @@ public class MailboxModule extends BaseJsonModule
 	private static final int MAX_CC = 50;
 	/** Many mail servers refuse a message over 25 MB, and encoding makes files a third larger */
 	private static final long MAX_ATTACHMENTS = 15L * 1024 * 1024;
+
+	/** How often mail is copied to the database while someone has the mailbox open */
+	private static final long STORE_EVERY = 5 * 60 * 1000;
+
+	/** When the mail of a user was last copied */
+	private static final Map<String, Long> STORED = new ConcurrentHashMap<>();
 
 	private interface Action
 	{
@@ -103,6 +111,7 @@ public class MailboxModule extends BaseJsonModule
 			MailboxAccountStore.Account account = new MailboxAccountStore.Account(email, username.isEmpty() ? email : username, password, servers);
 			client(archive, account).verify();
 			store.save(userid, account);
+			STORED.remove(archive.getCatalogId() + "/" + userid);
 			putAccount(result, account);
 		});
 	}
@@ -140,6 +149,7 @@ public class MailboxModule extends BaseJsonModule
 						recent.add(message);
 					}
 				}
+				storeMail(archive, account, inReq.getUser(), contacts); // the login just worked, so this cannot get the user blocked
 			}
 			JSONArray contacts = new JSONArray();
 			contacts.addAll(senders.values());
@@ -187,8 +197,9 @@ public class MailboxModule extends BaseJsonModule
 	{
 		answer(inReq, true, (archive, store, userid, result) ->
 		{
-			boolean saved = connected(archive, store, userid).reply(string(inReq, "id"), text(inReq), senderName(inReq));
-			result.put("savedtosent", saved);
+			MailboxClient.Sent sent = connected(archive, store, userid).reply(string(inReq, "id"), text(inReq), senderName(inReq));
+			storeSent(archive, store, inReq.getUser(), sent, null);
+			result.put("savedtosent", sent.saved());
 		});
 	}
 
@@ -221,12 +232,73 @@ public class MailboxModule extends BaseJsonModule
 			{
 				throw new MailboxException("This subject is too long");
 			}
-			boolean saved = connected(archive, store, userid).send(to, cc.values(), subject, text(inReq), attachments(inReq), senderName(inReq));
-			result.put("savedtosent", saved);
+			MailboxClient.Sent sent = connected(archive, store, userid).send(to, cc.values(), subject, text(inReq), attachments(inReq), senderName(inReq));
+			storeSent(archive, store, inReq.getUser(), sent, contacts);
+			result.put("savedtosent", sent.saved());
 		});
 	}
 
 	// ---------------------------------------------------------------------
+
+	/** Copies new mail from and to contacts to the emailmessage table, in the background */
+	private void storeMail(MediaArchive inArchive, MailboxAccountStore.Account inAccount, User inUser, Map<String, Data> inContacts)
+	{
+		String key = inArchive.getCatalogId() + "/" + inUser.getId();
+		long now = System.currentTimeMillis();
+		// One at a time: the time is far ahead while it runs
+		boolean[] start = new boolean[1];
+		STORED.compute(key, (k, last) ->
+		{
+			start[0] = last == null || now - last >= STORE_EVERY;
+			return start[0] ? Long.valueOf(Long.MAX_VALUE) : last;
+		});
+		if (!start[0])
+		{
+			return;
+		}
+		try
+		{
+			ExecutorManager executor = (ExecutorManager) getModuleManager().getBean(inArchive.getCatalogId(), "executorManager");
+			executor.execute(() ->
+			{
+				try
+				{
+					client(inArchive, inAccount).sync(inContacts.keySet(), new MailArchive(inArchive, inUser, inAccount.email(), inContacts));
+				}
+				catch (Throwable ex)
+				{
+					log.error("Mail of " + inAccount.email() + " could not be stored", ex);
+				}
+				finally
+				{
+					STORED.put(key, System.currentTimeMillis());
+				}
+			});
+		}
+		catch (RuntimeException ex)
+		{
+			STORED.put(key, now);
+			log.error("Mail of " + inAccount.email() + " could not be stored", ex);
+		}
+	}
+
+	/** Never fails: the mail is out, and an error would make the user send it again */
+	private void storeSent(MediaArchive inArchive, MailboxAccountStore inStore, User inUser, MailboxClient.Sent inSent, Map<String, Data> inContacts)
+	{
+		if (inSent.mail() == null)
+		{
+			return;
+		}
+		try
+		{
+			Map<String, Data> contacts = inContacts == null ? contactsByAddress(inArchive) : inContacts;
+			new MailArchive(inArchive, inUser, inStore.load(inUser.getId()).email(), contacts).store(inSent.mail());
+		}
+		catch (Exception ex)
+		{
+			log.error("A sent email could not be stored", ex);
+		}
+	}
 
 	private InternetAddress contactAddress(Map<String, Data> inContacts, String inEmail) throws MailboxException
 	{
