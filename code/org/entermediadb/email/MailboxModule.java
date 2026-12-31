@@ -35,16 +35,36 @@ public class MailboxModule extends BaseJsonModule
 		void run(MediaArchive inArchive, MailboxAccountStore inStore, String inUserId, JSONObject inResult) throws Exception;
 	}
 
-	/** Which address is connected, if any */
+	/**
+	 * Which address is connected, if any, and its settings in the form that connectAccount takes them.
+	 * Never the password. The servers are left out when the administrator set them.
+	 */
 	public void loadAccount(WebPageRequest inReq)
 	{
-		answer(inReq, false, (archive, store, userid, result) -> putAccount(result, store.load(userid)));
+		answer(inReq, false, (archive, store, userid, result) ->
+		{
+			MailboxAccountStore.Account account = store.load(userid);
+			putAccount(result, account);
+			if (account == null)
+			{
+				return;
+			}
+			result.put("username", account.username().equals(account.email()) ? "" : account.username());
+			MailboxServers servers = account.servers();
+			if (servers != null)
+			{
+				result.put("imapserver", servers.imap().host());
+				result.put("imapsecurity", servers.imap().starttls() ? "starttls" : "ssl");
+				result.put("smtpserver", servers.smtp().host());
+				result.put("smtpsecurity", servers.smtp().starttls() ? "starttls" : "ssl");
+			}
+		});
 	}
 
 	/**
 	 * Connects an address after its mail servers accepted the login: email and password, and for another
 	 * mail server also imapserver, smtpserver, imapsecurity and smtpsecurity (ssl or starttls), and
-	 * optionally username.
+	 * optionally username. To change the connected account, password can be empty to keep the saved one.
 	 */
 	public void connectAccount(WebPageRequest inReq)
 	{
@@ -52,7 +72,8 @@ public class MailboxModule extends BaseJsonModule
 		{
 			String email = string(inReq, "email").trim();
 			String password = string(inReq, "password");
-			if (!email.matches("[^@\\s]+@[^@\\s]+") || password.isEmpty())
+			MailboxAccountStore.Account saved = password.isEmpty() ? store.load(userid) : null;
+			if (!email.matches("[^@\\s]+@[^@\\s]+") || (password.isEmpty() && saved == null))
 			{
 				throw new MailboxException("Enter your email address and password");
 			}
@@ -60,6 +81,15 @@ public class MailboxModule extends BaseJsonModule
 			String smtp = string(inReq, "smtpserver").trim();
 			MailboxServers servers = imap.isEmpty() && smtp.isEmpty() ? MailboxServers.known(email)
 				: MailboxServers.custom(imap, "starttls".equals(string(inReq, "imapsecurity")), smtp, "starttls".equals(string(inReq, "smtpsecurity")));
+			if (saved != null)
+			{
+				// Else someone using this session could send the saved password to a server of their own
+				if (!saved.email().equalsIgnoreCase(email) || !MailboxServers.sameHosts(saved.servers(), servers))
+				{
+					throw new MailboxException("Enter the password again to change the email address or a mail server");
+				}
+				password = saved.password();
+			}
 			String username = string(inReq, "username").trim();
 			MailboxAccountStore.Account account = new MailboxAccountStore.Account(email, username.isEmpty() ? email : username, password, servers);
 			client(archive, account).verify();

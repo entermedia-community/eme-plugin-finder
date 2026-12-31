@@ -51,6 +51,16 @@ public record MailboxServers(Server imap, Server smtp, boolean open)
 		return null;
 	}
 
+	/** True when a login would go to the same machines, so a saved password may be used again */
+	public static boolean sameHosts(MailboxServers inOne, MailboxServers inOther)
+	{
+		if (inOne == null || inOther == null)
+		{
+			return inOne == inOther;
+		}
+		return inOne.imap().host().equals(inOther.imap().host()) && inOne.smtp().host().equals(inOther.smtp().host());
+	}
+
 	/** Extra help after a refused login: these providers do not take the normal password */
 	public String loginHint()
 	{
