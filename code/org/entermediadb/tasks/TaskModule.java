@@ -9,6 +9,7 @@ import org.entermediadb.asset.MediaArchive;
 import org.entermediadb.asset.modules.BaseMediaModule;
 import org.entermediadb.projects.LibraryCollection;
 import org.entermediadb.projects.ProjectManager;
+import org.entermediadb.projects.ProjectModule;
 import org.openedit.Data;
 import org.openedit.MultiValued;
 import org.openedit.OpenEditException;
@@ -1850,6 +1851,219 @@ public class TaskModule extends BaseMediaModule
 
 		Data goal = (MultiValued) archive.getData("projectgoal", task.get("projectgoal"));
 		inReq.putPageValue("goal", goal);
+	}
+
+	// ---- Goals in the JSON API: mediadb/services/module/librarycollection. Unlike the actions of the
+	// website above, these check that the user may edit the project and that the data belongs to it.
+
+	private interface GoalChange
+	{
+		/** Returns the goal that changed. */
+		Data apply(LibraryCollection inCollection, GoalManager inManager);
+	}
+
+	/** Runs a change for someone on the team. Puts the goal on the page, or else the error. */
+	private void changeGoal(WebPageRequest inReq, GoalChange inChange)
+	{
+		ProjectModule projects = (ProjectModule) getModuleManager().getBean("ProjectModule");
+		LibraryCollection collection = projects.loadCollection(inReq);
+		if (collection == null || !Boolean.TRUE.equals(projects.canEditCollection(inReq)))
+		{
+			inReq.putPageValue("error", "Not allowed to edit this project");
+			return;
+		}
+		GoalManager manager = getGoalManager(getMediaArchive(inReq));
+		try
+		{
+			Data goal = inChange.apply(collection, manager);
+			inReq.putPageValue("goal", goal);
+			manager.reloadMessage(goal.get("chatparentid"));
+		}
+		catch (OpenEditException ex)
+		{
+			inReq.putPageValue("error", ex.getMessage());
+		}
+	}
+
+	private MultiValued requireGoal(WebPageRequest inReq, LibraryCollection inCollection, String inGoalId)
+	{
+		MultiValued goal = inGoalId == null ? null : (MultiValued) getMediaArchive(inReq).getData("projectgoal", inGoalId);
+		if (goal == null || !inCollection.getId().equals(goal.get("collectionid")))
+		{
+			throw new OpenEditException("This goal no longer exists");
+		}
+		return goal;
+	}
+
+	private Data requireTask(WebPageRequest inReq)
+	{
+		String taskid = inReq.getRequestParameter("taskid");
+		Data task = taskid == null ? null : getMediaArchive(inReq).getData("goaltask", taskid);
+		if (task == null)
+		{
+			throw new OpenEditException("This task no longer exists");
+		}
+		return task;
+	}
+
+	/** The [name].value parameters that were sent. */
+	private Map<String, String> sentFields(WebPageRequest inReq, String... inNames)
+	{
+		Map<String, String> fields = new HashMap<String, String>();
+		for (String name : inNames)
+		{
+			String value = inReq.getRequestParameter(name + ".value");
+			if (value != null)
+			{
+				fields.put(name, value);
+			}
+		}
+		return fields;
+	}
+
+	public void listCollectionGoals(WebPageRequest inReq)
+	{
+		ProjectModule projects = (ProjectModule) getModuleManager().getBean("ProjectModule");
+		LibraryCollection collection = projects.loadCollection(inReq);
+		boolean canedit = collection != null && Boolean.TRUE.equals(projects.canEditCollection(inReq));
+		boolean canview = canedit;
+		if (collection != null && !canview)
+		{
+			String userid = inReq.getUserName();
+			canview = userid != null && (userid.equals(collection.get("owner")) || getMediaArchive(inReq).query("librarycollectionusers")
+				.exact("collectionid", collection.getId())
+				.exact("followeruser", userid)
+				.searchOne() != null);
+		}
+		if (!canview)
+		{
+			inReq.putPageValue("error", "You are not in this project");
+			return;
+		}
+		boolean done = Boolean.parseBoolean(inReq.getRequestParameter("completed"));
+		HitTracker goals = getGoalManager(getMediaArchive(inReq)).listGoals(collection.getId(), done);
+		goals.setHitsPerPage(50);
+		String page = inReq.getRequestParameter("page");
+		if (page != null && page.matches("[1-9][0-9]{0,5}"))
+		{
+			goals.setPage(Integer.parseInt(page));
+		}
+		inReq.putPageValue("goals", goals);
+		inReq.putPageValue("canedit", canedit);
+	}
+
+	public void makeMessageGoal(WebPageRequest inReq)
+	{
+		changeGoal(inReq, (collection, manager) -> {
+			MediaArchive archive = getMediaArchive(inReq);
+			String messageid = inReq.getRequestParameter("messageid");
+			Data message = messageid == null ? null : archive.getData("chatterbox", messageid);
+			Data channel = message == null || message.get("channel") == null ? null : archive.getData("channel", message.get("channel"));
+			if (channel == null || !"librarycollection".equals(channel.get("searchtype")) || !collection.getId().equals(channel.get("dataid")))
+			{
+				throw new OpenEditException("This message no longer exists");
+			}
+			boolean agenda = Boolean.parseBoolean(inReq.getRequestParameter("agenda"));
+			return manager.createGoalFromMessage(inReq.getUserName(), message, collection.getId(), agenda);
+		});
+	}
+
+	public void saveCollectionGoal(WebPageRequest inReq)
+	{
+		changeGoal(inReq, (collection, manager) -> {
+			String goalid = inReq.getRequestParameter("goalid");
+			MultiValued goal = goalid == null ? null : requireGoal(inReq, collection, goalid);
+			Map<String, String> fields = sentFields(inReq, "name", "details", "ticketlevel", "projectstatus", "deliverydate");
+			return manager.saveGoal(inReq.getUser(), collection.getId(), goal, fields);
+		});
+	}
+
+	public void resolveCollectionGoal(WebPageRequest inReq)
+	{
+		changeGoal(inReq, (collection, manager) -> {
+			MultiValued goal = requireGoal(inReq, collection, inReq.getRequestParameter("goalid"));
+			manager.resolveGoal(inReq.getUser(), goal);
+			return goal;
+		});
+	}
+
+	public void deleteCollectionGoal(WebPageRequest inReq)
+	{
+		changeGoal(inReq, (collection, manager) -> {
+			MultiValued goal = requireGoal(inReq, collection, inReq.getRequestParameter("goalid"));
+			manager.deleteGoal(goal);
+			return goal;
+		});
+	}
+
+	public void saveGoalTask(WebPageRequest inReq)
+	{
+		changeGoal(inReq, (collection, manager) -> {
+			Data task = inReq.getRequestParameter("taskid") == null ? null : requireTask(inReq);
+			String goalid = task == null ? inReq.getRequestParameter("goalid") : task.get("projectgoal");
+			MultiValued goal = requireGoal(inReq, collection, goalid);
+			if (task == null && manager.isDone(goal))
+			{
+				throw new OpenEditException("This goal is completed");
+			}
+			if (manager.saveTask(inReq.getUserName(), goal, task, sentFields(inReq, "comment", "completedby", "taskstatus")) && task != null)
+			{
+				removeCount(getMediaArchive(inReq), task);
+			}
+			return goal;
+		});
+	}
+
+	public void deleteGoalTask(WebPageRequest inReq)
+	{
+		changeGoal(inReq, (collection, manager) -> {
+			Data task = requireTask(inReq);
+			MultiValued goal = requireGoal(inReq, collection, task.get("projectgoal"));
+			manager.deleteTask(task);
+			removeCount(getMediaArchive(inReq), task);
+			return goal;
+		});
+	}
+
+	/** Adds a role with add=true. Else roleuserid is who has it now, and roleuserid.value who gets it. */
+	public void saveGoalTaskRole(WebPageRequest inReq)
+	{
+		changeGoal(inReq, (collection, manager) -> {
+			Data task = requireTask(inReq);
+			MultiValued goal = requireGoal(inReq, collection, task.get("projectgoal"));
+			String role = inReq.getRequestParameter("collectiverole");
+			String person = inReq.getRequestParameter("roleuserid.value");
+			String note = inReq.getRequestParameter("name.value");
+			if (Boolean.parseBoolean(inReq.getRequestParameter("add")))
+			{
+				manager.addTaskRole(task, collection.getId(), role, person, note);
+			}
+			else
+			{
+				manager.saveTaskRole(task, collection.getId(), role, inReq.getRequestParameter("roleuserid"), person, note);
+			}
+			return goal;
+		});
+	}
+
+	public void deleteGoalTaskRole(WebPageRequest inReq)
+	{
+		changeGoal(inReq, (collection, manager) -> {
+			Data task = requireTask(inReq);
+			MultiValued goal = requireGoal(inReq, collection, task.get("projectgoal"));
+			manager.removeTaskRole(task, inReq.getRequestParameter("collectiverole"), inReq.getRequestParameter("roleuserid"));
+			return goal;
+		});
+	}
+
+	public void addGoalTaskAction(WebPageRequest inReq)
+	{
+		changeGoal(inReq, (collection, manager) -> {
+			Data task = requireTask(inReq);
+			MultiValued goal = requireGoal(inReq, collection, task.get("projectgoal"));
+			manager.addTaskAction(inReq.getUserName(), task, inReq.getRequestParameter("collectiverole"), inReq.getRequestParameter("roleuserid"));
+			return goal;
+		});
 	}
 
 }

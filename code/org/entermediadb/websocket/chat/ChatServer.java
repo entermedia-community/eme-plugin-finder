@@ -53,6 +53,9 @@ import org.openedit.util.JSONParser;
 
 public class ChatServer
 {
+	/** Key of a message to broadcast that is nothing new to read: no push, and the chat is not marked as changed. */
+	public static final String SILENT = "silent";
+
 
 	private static final Log log = LogFactory.getLog(ChatServer.class);
 
@@ -234,7 +237,7 @@ public class ChatServer
 			String messageid = (String) inMap.get("messageid");
 			if (channelid != null)
 			{
-				if (channelmoduleid != null && "librarycollection".equals(channelmoduleid))
+				if (!Boolean.TRUE.equals(inMap.get(SILENT)) && channelmoduleid != null && "librarycollection".equals(channelmoduleid))
 				{
 					manager.updateChatTopicLastModified(channel.get("dataid"), usermessageid, messageid);
 				}
@@ -411,6 +414,10 @@ public class ChatServer
 						return;
 					}
 
+					if (Boolean.TRUE.equals(inMap.get(SILENT)))
+					{
+						return;
+					}
 					Object command = inMap.get("command");
 					if ("messageappend".equals(command) || "messagereplace".equals(command))
 					{
